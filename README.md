@@ -24,3 +24,19 @@ Keep `main` as the maintained Subtitle Mine fork. Merge new upstream changes thr
 ```
 
 The upstream [MIT license](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md) and [privacy overview](PRIVACY.md) apply to inherited source. The Mine action is a local Android share to the named receiver, not an upload to a Subtitle Mine service.
+
+### Manual fork build
+
+The **Subtitle Mine manual APK build** workflow can be run on this fork's main
+branch using GitHub Actions → Run workflow. It assembles the app, verifies the
+five focused Mine tests and retains an APK, checksum, signing report and exact
+source commit as a workflow artifact. It never publishes a release or sends
+messages automatically. For a published preview, re-sign this checked APK using
+the separately retained fork signing key and verify the certificate before
+publishing. The CI debug signature is only for build verification, not future
+in-place upgrades.
+
+Upstream workflow files are preserved as inactive references under
+`.github/upstream-workflows/`. Keep upstream publishing, messaging, signing,
+Play, and scheduled workflows inactive in the fork when integrating updates;
+only the manual fork build belongs in `.github/workflows/`.
