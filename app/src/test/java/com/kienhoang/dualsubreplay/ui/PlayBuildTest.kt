@@ -42,7 +42,7 @@ class PlayBuildTest {
     @Test
     fun eachBuildLinksItsOwnPrivacyPolicy() {
         assertEquals("https://hoangkien1703.github.io/dual-sub-replay/privacy/", privacyPolicyUrl(playBuild = true))
-        assertEquals("https://github.com/hoangkien1703/dual-sub-replay/blob/main/PRIVACY.md", privacyPolicyUrl(playBuild = false))
+        assertEquals("https://github.com/longdang193/subtitle-mine/blob/main/PRIVACY.md", privacyPolicyUrl(playBuild = false))
     }
 
     @Test
@@ -173,7 +173,7 @@ class PlayBuildTest {
         assertTrue(body.endsWith("a…"))
         assertTrue(body.length < MAX_REPORTED_ANSWER_CHARS + 100)
         val uri = aiAnswerReportEmailUri(aiAnswerReportBody("Something else", "Hi & bye", "1.9.16"), "1.9.16")
-        assertTrue(uri, uri.startsWith("mailto:dualsubreplay.help@gmail.com?subject=Linami%20AI%20answer%20report"))
+        assertTrue(uri, uri.startsWith("mailto:?subject=Subtitle%20Mine%20AI%20answer%20report"))
         assertTrue(uri, "Hi%20%26%20bye" in uri)
     }
 }

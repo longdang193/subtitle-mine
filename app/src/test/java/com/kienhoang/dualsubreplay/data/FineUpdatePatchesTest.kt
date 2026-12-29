@@ -78,7 +78,7 @@ class FineUpdatePatchesTest {
         // A name that does not fit its format, or a format the app does not know, is left out.
         assertEquals(listOf(299L, 299L), info.patches.map { it.fromVersionCode })
         val update = requireNotNull(updateFromInfo(info, installedVersionCode = 299))
-        val base = "https://github.com/hoangkien1703/dual-sub-replay/releases/download/v1.12.4"
+        val base = "https://github.com/longdang193/subtitle-mine/releases/download/v1.12.4"
         assertEquals(UpdatePatch("$base/update-from-v1.12.3-v2.patch", hash, 1_800_000, FINE_PATCH_VERSION), update.patch)
         assertEquals(UpdatePatch("$base/update-from-v1.12.3.patch", "c".repeat(64), 4_300_000), update.fallbackPatch)
         assertEquals(1_800_000L, update.downloadBytes)
@@ -92,10 +92,10 @@ class FineUpdatePatchesTest {
 
     @Test
     fun aPreviewBuildTakesItsFinePatchFirst() {
-        val download = "https://github.com/hoangkien1703/dual-sub-replay/releases/download/preview"
+        val download = "https://github.com/longdang193/subtitle-mine/releases/download/preview"
         val release =
             """
-            {"html_url":"https://github.com/hoangkien1703/dual-sub-replay/releases/tag/preview","assets":[
+            {"html_url":"https://github.com/longdang193/subtitle-mine/releases/tag/preview","assets":[
               {"name":"DualSub-Replay-PR207-build701-preview.apk","size":40000000,"digest":"sha256:$hash",
                "browser_download_url":"$download/DualSub-Replay-PR207-build701-preview.apk"},
               {"name":"DualSub-Replay-PR207-build701-from-build700.patch","size":4300000,"digest":"sha256:${"d".repeat(64)}",

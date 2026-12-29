@@ -45,7 +45,7 @@ internal const val GITHUB_LICENSE_ASSET = "licenses/sponsorblock.txt"
 internal fun licenseAssets(playBuild: Boolean = IS_PLAY_BUILD): List<String> =
     LICENSE_ASSETS + if (playBuild) PLAY_LICENSE_ASSET else GITHUB_LICENSE_ASSET
 
-internal const val PROJECT_REPOSITORY_URL = "https://github.com/hoangkien1703/dual-sub-replay"
+internal const val PROJECT_REPOSITORY_URL = "https://github.com/longdang193/subtitle-mine"
 
 /** The DualSub Replay (DR) Discord server: an invite that never expires and has no use limit (owner, 2026-12-16). */
 internal const val DISCORD_INVITE_URL = COMMUNITY_INVITE

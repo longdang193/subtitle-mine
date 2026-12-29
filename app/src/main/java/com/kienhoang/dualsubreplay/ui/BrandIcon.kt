@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 
 /*
- * The launcher icon (the Linami logo) drawn in Compose from the same paths as res/drawable/ic_launcher_background.xml
+ * The launcher icon (the Subtitle Mine logo) drawn in Compose from the same paths as res/drawable/ic_launcher_background.xml
  * and ic_launcher_foreground.xml, so brand motion can move its parts: the play sign can pop and a light can pass over
  * it. Units are the icon's 108-unit canvas; a launcher and the system splash show the middle 72. The paths keep the
  * logo file's own numbers, where that middle is a square of 1224 from (13, 13). Change the XML and these together.
@@ -30,25 +30,20 @@ private const val BRAND_ICON_CENTER = 54f
 private const val LOGO_UNIT = BRAND_ICON_VISIBLE_UNITS / 1224f
 private const val LOGO_START = 18f - 13f * LOGO_UNIT
 
-private val BrandPlate = Color(0xFF091C1E)
+private val BrandPlate = Color.White
 
 private val PlatePath: Path by lazy {
     PathParser()
         .parsePathString(
-            "M384 344 H866 A169 169 0 0 1 1035 513 V737 A169 169 0 0 1 866 906 " +
-                "H384 A169 169 0 0 1 215 737 V513 A169 169 0 0 1 384 344 Z",
+            "M310 344 H940 Q1015 344 1015 419 V750 Q1015 825 940 825 H560 L390 960 V825 H310 " +
+                "Q235 825 235 750 V419 Q235 344 310 344 Z",
         ).toPath()
 }
 
-/** The play sign: two waves, one over the other. */
 private val SignPath: Path by lazy {
     PathParser()
-        .parsePathString(
-            "M468 586 V494 C468 444 518 411 563 435 L750 548 C780 565 761 614 711 614 C652 614 " +
-                "587 539 535 539 C504 539 484 561 468 586 Z M772 561 C816 602 802 647 751 674 L563 " +
-                "788 C518 814 463 779 463 728 V664 C463 602 512 558 575 586 C619 606 661 647 706 647 " +
-                "C760 647 794 607 772 561 Z",
-        ).toPath()
+        .parsePathString("M365 465 H885 V530 H365 Z M365 570 H735 V635 H365 Z M365 675 H830 V740 H365 Z")
+        .toPath()
 }
 
 /** The whole 108-unit canvas in the logo file's units. */
@@ -58,17 +53,7 @@ private val LogoCanvas = Size(BRAND_ICON_UNITS / LOGO_UNIT, BRAND_ICON_UNITS / L
 /** The play sign's own centre, so it pops in place. */
 private val SignPivot = Offset(625f, 617f)
 
-private val OceanGlow =
-    Brush.radialGradient(
-        0f to Color(0xFF1056B5),
-        0.24f to Color(0xFF0E64BF),
-        0.48f to Color(0xFF088BD2),
-        0.72f to Color(0xFF02B0DF),
-        0.93f to Color(0xFF00C4DF),
-        1f to Color(0xFF00C6DE),
-        center = Offset(99f, 1150f),
-        radius = 1080f,
-    )
+private val OceanGlow = Brush.linearGradient(listOf(Color(0xFF24365A), Color(0xFF24365A)))
 
 /**
  * Draws the icon so that its visible middle is [visibleSize] wide, centred on [center]. Nothing is clipped: clip to

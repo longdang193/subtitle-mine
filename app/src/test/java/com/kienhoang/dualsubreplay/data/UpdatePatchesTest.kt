@@ -91,7 +91,7 @@ class UpdatePatchesTest {
         val update = requireNotNull(updateFromInfo(info, installedVersionCode = 117))
         assertEquals(
             UpdatePatch(
-                "https://github.com/hoangkien1703/dual-sub-replay/releases/download/v1.8.26/update-from-v1.8.25.patch",
+                "https://github.com/longdang193/subtitle-mine/releases/download/v1.8.26/update-from-v1.8.25.patch",
                 hash,
                 2_600_000,
             ),
@@ -114,13 +114,13 @@ class UpdatePatchesTest {
     fun aPreviewBuildTakesThePatchFromItsOwnBuild() {
         val release =
             """
-            {"html_url":"https://github.com/hoangkien1703/dual-sub-replay/releases/tag/preview","assets":[
+            {"html_url":"https://github.com/longdang193/subtitle-mine/releases/tag/preview","assets":[
               {"name":"DualSub-Replay-PR207-build701-preview.apk","size":40000000,"digest":"sha256:$hash",
-               "browser_download_url":"https://github.com/hoangkien1703/dual-sub-replay/releases/download/preview/DualSub-Replay-PR207-build701-preview.apk"},
+               "browser_download_url":"https://github.com/longdang193/subtitle-mine/releases/download/preview/DualSub-Replay-PR207-build701-preview.apk"},
               {"name":"DualSub-Replay-PR207-build701-from-build700.patch","size":2500000,"digest":"sha256:${"d".repeat(64)}",
-               "browser_download_url":"https://github.com/hoangkien1703/dual-sub-replay/releases/download/preview/DualSub-Replay-PR207-build701-from-build700.patch"},
+               "browser_download_url":"https://github.com/longdang193/subtitle-mine/releases/download/preview/DualSub-Replay-PR207-build701-from-build700.patch"},
               {"name":"DualSub-Replay-PR207-build701-from-build699.patch","size":2500000,"digest":"sha256:${"e".repeat(64)}",
-               "browser_download_url":"https://github.com/hoangkien1703/dual-sub-replay/releases/download/preview/DualSub-Replay-PR207-build701-from-build699.patch"}
+               "browser_download_url":"https://github.com/longdang193/subtitle-mine/releases/download/preview/DualSub-Replay-PR207-build701-from-build699.patch"}
             ]}
             """.trimIndent()
         val fromBuild700 = requireNotNull(parsePreviewRelease(release, UpdateChannel.Preview(207, 700)))

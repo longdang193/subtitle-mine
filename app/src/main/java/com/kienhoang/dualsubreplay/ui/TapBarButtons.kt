@@ -49,6 +49,7 @@ internal enum class TapBarButton(
     val joinsBarAfterPicks: Boolean = false,
 ) {
     COPY("tap_bar_copy", R.string.practice_copy, "copy", true),
+    MINE("tap_bar_mine", R.string.practice_mine, "mine", true),
     TRANSLATE("tap_bar_translate", R.string.practice_translate, "translate", true),
     PRONOUNCE("tap_bar_pronounce", R.string.practice_pronounce, "pronounce", true),
     ANKI("tap_bar_anki", R.string.phrase_add_to_anki, "anki", false, joinsBarAfterPicks = true),

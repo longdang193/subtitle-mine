@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">Toque em uma palavra nas legendas, escolha “%1$s” e toque em “%2$s”.</string>
     <string name="practice_next_review">Próxima revisão: %1$s</string>
     <string name="practice_pronounce">Pronunciar</string>
+    <string name="practice_mine">Capturar</string>
+    <string name="practice_mine_unavailable">Instale ou atualize o Vocabulary Capture para capturar vocabulário das legendas.</string>
     <string name="practice_open_google_translate">Abrir no Google Tradutor</string>
     <string name="phrase_add_to_anki">Adicionar ao Anki</string>
     <string name="phrase_translate_again">Traduzir de novo (IA)</string>

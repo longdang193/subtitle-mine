@@ -4,8 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -18,27 +18,27 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kienhoang.dualsubreplay.R
 import com.kienhoang.dualsubreplay.data.IS_PLAY_BUILD
 import com.kienhoang.dualsubreplay.data.MailboxState
+import com.kienhoang.dualsubreplay.ui.theme.IconButton
 import com.kienhoang.dualsubreplay.ui.theme.brandBackground
 import com.kienhoang.dualsubreplay.ui.theme.brandColors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import com.kienhoang.dualsubreplay.ui.theme.IconButton
 
 /** True while the side menu is open: the page's own Back waits, so Back closes the menu. */
 internal val navigationMenuOpen = MutableStateFlow(false)
@@ -299,9 +299,11 @@ private const val MENU_WIDTH_FRACTION = 0.88f
 private fun NavigationMenuButton(onClick: () -> Unit) {
     val mailbox by MailboxState.mailbox.collectAsState()
     Box(
-        modifier = Modifier.size(width = TOP_BAR_BUTTON_WIDTH, height = TOP_BAR_BUTTON_HEIGHT)
-            .testTag("navigation_menu_button")
-            .clickable(role = Role.Button, onClick = onClick),
+        modifier =
+            Modifier
+                .size(width = TOP_BAR_BUTTON_WIDTH, height = TOP_BAR_BUTTON_HEIGHT)
+                .testTag("navigation_menu_button")
+                .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(Modifier.padding(start = 12.dp)) {
@@ -373,7 +375,7 @@ private val DRAWER_LOGO_MARK_SIZE = 26.dp
 private fun MenuTitle() {
     val style = MaterialTheme.typography.titleLarge
     BasicText(
-        "Linami",
+        stringResource(R.string.app_name),
         modifier = Modifier.testTag("navigation_menu_title"),
         style = style.copy(color = style.color.takeOrElse { LocalContentColor.current }),
         maxLines = 1,

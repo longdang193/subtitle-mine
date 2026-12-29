@@ -56,7 +56,6 @@ import com.kienhoang.dualsubreplay.data.AppUpdate
 import com.kienhoang.dualsubreplay.data.CrashKind
 import com.kienhoang.dualsubreplay.data.CrashRecord
 import com.kienhoang.dualsubreplay.data.CrashReports
-import com.kienhoang.dualsubreplay.data.PROBLEM_REPORT_EMAIL
 import com.kienhoang.dualsubreplay.data.ProblemLog
 import com.kienhoang.dualsubreplay.data.RemoteNotice
 import com.kienhoang.dualsubreplay.data.RemoteSwitchState
@@ -326,7 +325,7 @@ internal fun ReportProblemDialog(onDismiss: () -> Unit) {
     var noEmailApp by remember { mutableStateOf(false) }
     val copy = {
         scope.launch {
-            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Linami", report)))
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Subtitle Mine", report)))
             copied = true
         }
     }
@@ -437,7 +436,6 @@ private fun sendProblemEmail(
 ): Boolean {
     val email =
         Intent(Intent.ACTION_SENDTO, problemEmailUri(report, BuildConfig.VERSION_NAME).toUri())
-            .putExtra(Intent.EXTRA_EMAIL, arrayOf(PROBLEM_REPORT_EMAIL))
             .putExtra(Intent.EXTRA_SUBJECT, problemEmailSubject(BuildConfig.VERSION_NAME))
             .putExtra(Intent.EXTRA_TEXT, report)
     return try {

@@ -44,7 +44,7 @@ private val CHRISTMAS =
                     "Thank you for learning with DualSub Replay this year. Every word you saved and every line you " +
                     "replayed helped make the app better. Have a warm holiday, and see you in the new year!",
             ),
-        links = listOf(RemoteLink(mapOf("en" to "See what's new"), "https://github.com/hoangkien1703/dual-sub-replay/releases")),
+        links = listOf(RemoteLink(mapOf("en" to "See what's new"), "https://github.com/longdang193/subtitle-mine/releases")),
     )
 
 private val CHRISTMAS_ID = REMOTE_ID_PREFIX + CHRISTMAS.id

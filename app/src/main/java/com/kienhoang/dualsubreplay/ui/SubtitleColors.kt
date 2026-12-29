@@ -206,6 +206,7 @@ val RESETTABLE_SETTING_KEYS =
         LINKED_WORDS_PREFERENCE,
         // Tap bar buttons (TapBarButton): written out, since another file's list may not exist yet while this one starts.
         "tap_bar_copy",
+        "tap_bar_mine",
         "tap_bar_translate",
         "tap_bar_pronounce",
         "tap_bar_anki",

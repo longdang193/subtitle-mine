@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">자막에서 단어를 탭하고 ‘%1$s’을 선택한 다음 ‘%2$s’을 탭하세요.</string>
     <string name="practice_next_review">다음 복습: %1$s</string>
     <string name="practice_pronounce">발음</string>
+    <string name="practice_mine">단어 수집</string>
+    <string name="practice_mine_unavailable">자막에서 단어를 수집하려면 Vocabulary Capture를 설치하거나 업데이트하세요.</string>
     <string name="practice_open_google_translate">Google 번역에서 열기</string>
     <string name="phrase_add_to_anki">Anki에 추가</string>
     <string name="phrase_translate_again">다시 번역 (AI)</string>

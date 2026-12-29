@@ -866,6 +866,8 @@ private fun SubtitlePhraseBar(
 ) {
     val phrase = text.substring(start, end)
     val quickQuery = quickTranslationQuery(tokens, words, phrase)
+    val context = LocalContext.current
+    val mine = if (!translated && lineLanguage == null) subtitleMinePayload(segment, text, phrase, start, end) else null
     PhraseActionBar(
         selection = textLayout.getPathForRange(start, end).getBounds(),
         phrase = phrase,
@@ -898,6 +900,16 @@ private fun SubtitlePhraseBar(
         ankiCard = barAnkiCard(controller.actions, phraseTap(text, tokens, words, segment, translated, lineLanguage)),
         onPronounce = { spoken?.let { said -> controller.actions.pronounceLine(said, translated, lineLanguage) } },
         outside = controller.actions.outsideLookups(phrase, translated, lineLanguage),
+        onMine =
+            mine?.let { payload ->
+                {
+                    if (sendToVocabularyCapture(context, payload)) {
+                        controller.clear(owner)
+                    } else {
+                        Toast.makeText(context, R.string.practice_mine_unavailable, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
         onTranslateAgain = translateAgainOf(controller.actions, segment, lineLanguage) { controller.clear(owner) },
         onClose = { controller.dismiss() },
         controllerWords =
@@ -1236,6 +1248,7 @@ private fun PhraseActionBar(
     outside: OutsideLookups,
     onClose: () -> Unit,
     onTranslateAgain: (() -> Unit)? = null,
+    onMine: (() -> Unit)? = null,
     buttons: Set<TapBarButton> = TapBarButton.entries.filterTo(LinkedHashSet()) { it.inBarByDefault },
     onPickedFromList: (TapBarButton) -> Boolean = { false },
     ankiCard: ((meaning: String) -> SavedWord)? = null,
@@ -1288,6 +1301,14 @@ private fun PhraseActionBar(
                             copied = true
                         },
                         PhraseAction(Icons.Default.Translate, R.string.practice_translate, "translate", onClick = onTranslate),
+                        onMine?.let {
+                            PhraseAction(
+                                Icons.Default.BookmarkAdd,
+                                R.string.practice_mine,
+                                TapBarButton.MINE.tag,
+                                onClick = it,
+                            )
+                        },
                         PhraseAction(Icons.AutoMirrored.Filled.VolumeUp, R.string.practice_pronounce, "pronounce", onClick = onPronounce),
                         anki?.action(scope, meaning, meaningInSentenceFirst, withDictionary),
                         *outside.actions(),

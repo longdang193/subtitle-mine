@@ -53,7 +53,6 @@ import androidx.core.net.toUri
 import com.kienhoang.dualsubreplay.BuildConfig
 import com.kienhoang.dualsubreplay.R
 import com.kienhoang.dualsubreplay.assistant.formatAiReply
-import com.kienhoang.dualsubreplay.data.PROBLEM_REPORT_EMAIL
 import com.kienhoang.dualsubreplay.data.aiAnswerReportBody
 import com.kienhoang.dualsubreplay.data.aiAnswerReportEmailUri
 import com.kienhoang.dualsubreplay.data.aiAnswerReportSubject
@@ -163,7 +162,7 @@ private fun AiReportAnswerDialog(
                 if (noEmailApp) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        stringResource(R.string.ai_report_no_email, PROBLEM_REPORT_EMAIL),
+                        stringResource(R.string.report_problem_no_email),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("ai_report_no_email"),
                     )
@@ -190,7 +189,6 @@ private fun sendAiAnswerReport(
     val body = aiAnswerReportBody(reason.english, answer, BuildConfig.VERSION_NAME)
     val email =
         Intent(Intent.ACTION_SENDTO, aiAnswerReportEmailUri(body, BuildConfig.VERSION_NAME).toUri())
-            .putExtra(Intent.EXTRA_EMAIL, arrayOf(PROBLEM_REPORT_EMAIL))
             .putExtra(Intent.EXTRA_SUBJECT, aiAnswerReportSubject(BuildConfig.VERSION_NAME))
             .putExtra(Intent.EXTRA_TEXT, body)
     return try {

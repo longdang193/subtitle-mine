@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">Toca una palabra en los subtítulos, elige «%1$s» y toca «%2$s».</string>
     <string name="practice_next_review">Próximo repaso: %1$s</string>
     <string name="practice_pronounce">Pronunciar</string>
+    <string name="practice_mine">Capturar</string>
+    <string name="practice_mine_unavailable">Instala o actualiza Vocabulary Capture para capturar vocabulario de los subtítulos.</string>
     <string name="practice_open_google_translate">Abrir en Google Translate</string>
     <string name="phrase_add_to_anki">Añadir a Anki</string>
     <string name="phrase_translate_again">Traducir de nuevo (IA)</string>

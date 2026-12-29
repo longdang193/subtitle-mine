@@ -5,7 +5,8 @@ internal const val PLAY_PRIVACY_URL = "${PROJECT_SITE_URL}privacy/"
 internal const val PLAY_PRIVACY_DOMAIN_URL = "https://linamiapp.com/privacy/"
 internal const val COMMUNITY_INVITE = "https://discord.gg/qgcYvwvEw6"
 
-internal fun projectShareUrl(playBuild: Boolean = IS_PLAY_BUILD): String = if (playBuild) PLAY_STORE_PAGE_URL else PROJECT_SITE_URL
+internal fun projectShareUrl(playBuild: Boolean = IS_PLAY_BUILD): String =
+    if (playBuild) PLAY_STORE_PAGE_URL else "https://github.com/$UPDATE_REPOSITORY"
 
 /** Check cached and built-in buttons too. Keep the exact Play list in sync with tools/messages.py. */
 internal fun messageDestination(

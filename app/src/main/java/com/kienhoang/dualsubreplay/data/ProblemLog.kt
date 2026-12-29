@@ -123,9 +123,9 @@ internal fun problemReport(
 
 /**
  * Report a problem → Send by email goes here (owner decision 2026-10-30: most people have no GitHub
- * account). The project's own inbox for app reports, not a personal one; it is in every APK, so keep it.
+ * account). This personal fork leaves the address blank; the user selects the recipient.
  */
-internal const val PROBLEM_REPORT_EMAIL = "dualsubreplay.help@gmail.com"
+internal const val PROBLEM_REPORT_EMAIL = ""
 
 /** A `mailto:` address with the report as subject and body, for mail apps that ignore the intent's extras. */
 internal fun problemEmailUri(
@@ -134,7 +134,7 @@ internal fun problemEmailUri(
 ): String = "mailto:$PROBLEM_REPORT_EMAIL?subject=${urlEncoded(problemEmailSubject(appVersion))}&body=${urlEncoded(report)}"
 
 /** English, like the report: it is for the project, not the person sending it. */
-internal fun problemEmailSubject(appVersion: String): String = "Linami problem report ($appVersion)"
+internal fun problemEmailSubject(appVersion: String): String = "Subtitle Mine problem report ($appVersion)"
 
 /**
  * Report this answer (Google Play's rules for AI apps, owner pick 2026-11-21): the AI answer the person
@@ -149,7 +149,7 @@ internal fun aiAnswerReportBody(
     return "Reason: $reason\nApp version: $appVersion\n\nAI answer:\n$shown"
 }
 
-internal fun aiAnswerReportSubject(appVersion: String): String = "Linami AI answer report ($appVersion)"
+internal fun aiAnswerReportSubject(appVersion: String): String = "Subtitle Mine AI answer report ($appVersion)"
 
 /** A `mailto:` address for an AI answer report, for mail apps that ignore the intent's extras. */
 internal fun aiAnswerReportEmailUri(
