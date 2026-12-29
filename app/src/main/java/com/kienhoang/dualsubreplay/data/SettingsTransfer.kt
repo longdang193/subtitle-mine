@@ -124,6 +124,7 @@ internal val SETTING_SPECS: Map<String, SettingSpec> =
         "other_meanings" to share(B),
         "linked_word_glow" to share(B),
         "tap_bar_copy" to share(B),
+        "tap_bar_mine" to share(B),
         "tap_bar_translate" to share(B),
         "tap_bar_pronounce" to share(B),
         "tap_bar_anki" to share(B),

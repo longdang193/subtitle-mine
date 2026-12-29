@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">字幕の単語をタップして「%1$s」を選び、「%2$s」をタップします。</string>
     <string name="practice_next_review">次の復習: %1$s</string>
     <string name="practice_pronounce">発音</string>
+    <string name="practice_mine">単語を採集</string>
+    <string name="practice_mine_unavailable">字幕から単語を採集するには、Vocabulary Capture をインストールまたは更新してください。</string>
     <string name="practice_open_google_translate">Google 翻訳で開く</string>
     <string name="phrase_add_to_anki">Ankiに追加</string>
     <string name="phrase_translate_again">もう一度翻訳（AI）</string>

@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">Tap a word in the subtitles, choose “%1$s”, then tap “%2$s”.</string>
     <string name="practice_next_review">Next review: %1$s</string>
     <string name="practice_pronounce">Pronounce</string>
+    <string name="practice_mine">Mine</string>
+    <string name="practice_mine_unavailable">Install or update Vocabulary Capture to mine subtitles.</string>
     <string name="practice_open_google_translate">Open in Google Translate</string>
     <string name="phrase_add_to_anki">Add to Anki</string>
     <string name="phrase_translate_again">Translate again (AI)</string>

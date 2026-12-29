@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">Ketuk kata di subtitel, pilih “%1$s”, lalu ketuk “%2$s”.</string>
     <string name="practice_next_review">Ulasan berikutnya: %1$s</string>
     <string name="practice_pronounce">Ucapkan</string>
+    <string name="practice_mine">Simpan kosakata</string>
+    <string name="practice_mine_unavailable">Instal atau perbarui Vocabulary Capture untuk mengambil kosakata dari subtitel.</string>
     <string name="practice_open_google_translate">Buka di Google Terjemahan</string>
     <string name="phrase_add_to_anki">Tambah ke Anki</string>
     <string name="phrase_translate_again">Terjemahkan ulang (AI)</string>

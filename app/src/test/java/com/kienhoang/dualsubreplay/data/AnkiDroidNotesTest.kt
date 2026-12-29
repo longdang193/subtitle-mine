@@ -39,7 +39,7 @@ class AnkiDroidNotesTest {
                 "<b>猫</b>が好き &amp; 犬も",
                 "I like cats<br>and dogs",
                 "<a href=\"intent://www.youtube.com/watch?v=abcdefghijk&amp;t=83s#Intent;scheme=https;" +
-                    "package=${BuildConfig.APPLICATION_ID};end\">Linami 1:23</a><a style=\"margin-left:12px\" " +
+                    "package=${BuildConfig.APPLICATION_ID};end\">Subtitle Mine 1:23</a><a style=\"margin-left:12px\" " +
                     "href=\"https://www.youtube.com/watch?v=abcdefghijk&amp;t=83s\">YouTube</a>",
                 "",
                 "",

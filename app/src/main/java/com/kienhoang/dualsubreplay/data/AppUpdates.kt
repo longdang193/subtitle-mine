@@ -1,7 +1,8 @@
 package com.kienhoang.dualsubreplay.data
 
 /** The repository whose GitHub releases the GitHub build updates from (owner request 2026-10-20). */
-internal const val UPDATE_REPOSITORY = "hoangkien1703/dual-sub-replay"
+internal const val UPDATE_REPOSITORY = "longdang193/subtitle-mine"
+internal const val SUBTITLE_MINE_PACKAGE = "io.vocabularycapture.subtitlemine"
 internal const val UPDATE_RELEASES_PAGE_URL = "https://github.com/$UPDATE_REPOSITORY/releases"
 internal const val UPDATE_PREVIEW_PAGE_URL = "$UPDATE_RELEASES_PAGE_URL/tag/preview"
 internal const val OFFICIAL_APPLICATION_ID = "com.kienhoang.dualsubreplay"

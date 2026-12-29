@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">点按字幕中的单词，\n选择“%1$s”，再点按“%2$s”。</string>
     <string name="practice_next_review">下次复习:%1$s</string>
     <string name="practice_pronounce">发音</string>
+    <string name="practice_mine">采集词汇</string>
+    <string name="practice_mine_unavailable">请安装或更新 Vocabulary Capture 以采集字幕词汇。</string>
     <string name="practice_open_google_translate">在 Google 翻译中打开</string>
     <string name="phrase_add_to_anki">添加到 Anki</string>
     <string name="phrase_translate_again">重新翻译（AI）</string>

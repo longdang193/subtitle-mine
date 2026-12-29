@@ -123,7 +123,7 @@ class RemoteMessagesTest {
 
     @Test
     fun linksMayOnlyOpenTheProjectsOwnPages() {
-        assertTrue(isAllowedMessageLink("https://github.com/hoangkien1703/dual-sub-replay/releases"))
+        assertTrue(isAllowedMessageLink("https://github.com/longdang193/subtitle-mine/releases"))
         assertTrue(isAllowedMessageLink("https://hoangkien1703.github.io/dual-sub-replay/"))
         assertTrue(isAllowedMessageLink("https://linamiapp.com/"))
         assertTrue(isAllowedMessageLink("https://linamiapp.com/vi/"))

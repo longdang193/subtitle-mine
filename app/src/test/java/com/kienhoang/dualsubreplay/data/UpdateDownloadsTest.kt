@@ -12,11 +12,11 @@ class UpdateDownloadsTest {
     private val update =
         AppUpdate(
             versionName = "1.8.25",
-            downloadUrl = "https://github.com/hoangkien1703/dual-sub-replay/releases/download/v1.8.25/DualSub-Replay.apk",
+            downloadUrl = "https://github.com/longdang193/subtitle-mine/releases/download/v1.8.25/DualSub-Replay.apk",
             sha256 = digest,
             checksumUrl = null,
             sizeBytes = 34_251_919,
-            pageUrl = "https://github.com/hoangkien1703/dual-sub-replay/releases/tag/v1.8.25",
+            pageUrl = "https://github.com/longdang193/subtitle-mine/releases/tag/v1.8.25",
             critical = true,
             securityFixCode = 10825,
         )
@@ -40,7 +40,7 @@ class UpdateDownloadsTest {
         assertNull(parseUpdateDownloadRecord(good.replace("https://github.com", "https://example.com")))
         assertNull(
             parseUpdateDownloadRecord(
-                good.replace("https://github.com/hoangkien1703/dual-sub-replay/releases/download", "http://github.com/x"),
+                good.replace("https://github.com/longdang193/subtitle-mine/releases/download", "http://github.com/x"),
             ),
         )
     }

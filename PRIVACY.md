@@ -1,5 +1,7 @@
 # Privacy overview
 
+**Fork note:** Subtitle Mine uses a distinct app identity. This inherited Linami privacy document describes upstream features; the fork does not enable its automatic update channel or remote switch/message polling. Mine explicitly shares the available original subtitle sentence and selected range to Vocabulary Capture through Android; it does not send them to a new server. Report email drafts have no preset recipient.
+
 Linami works without an account and has no analytics or advertising SDK. On supported Google Play builds, optional Google sign-in uses Supabase in Singapore to merge saved words (including notes, translations and video context), review state, daily totals and shareable settings. The service processes your Google account ID, name, email, profile picture link and session details for sign-in and keeps deletion records to prevent old words returning. See [account deletion and retention](site/privacy/index.html#delete-account). Signing out stops sync and leaves local data intact. "Use another account" puts the first account's words aside on the phone, where they stay until you sign in with that account again or clear app storage.
 
 ## Information handled by the app

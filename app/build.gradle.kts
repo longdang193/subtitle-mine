@@ -188,7 +188,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.kienhoang.dualsubreplay"
+        applicationId = "io.vocabularycapture.subtitlemine"
         minSdk = 26
         targetSdk = 36
         versionCode = previewVersionCode ?: appVersionCode

@@ -34,11 +34,11 @@ class AppUpdateUiTest {
     private val update =
         AppUpdate(
             versionName = "1.7.2",
-            downloadUrl = "https://github.com/hoangkien1703/dual-sub-replay/releases/download/v1.7.2/DualSub-Replay.apk",
+            downloadUrl = "https://github.com/longdang193/subtitle-mine/releases/download/v1.7.2/DualSub-Replay.apk",
             sha256 = null,
             checksumUrl = null,
             sizeBytes = 34_251_919,
-            pageUrl = "https://github.com/hoangkien1703/dual-sub-replay/releases/tag/v1.7.2",
+            pageUrl = "https://github.com/longdang193/subtitle-mine/releases/tag/v1.7.2",
         )
 
     @After
@@ -111,7 +111,7 @@ class AppUpdateUiTest {
     fun aPatchShowsItsOwnSize() {
         val patch =
             UpdatePatch(
-                "https://github.com/hoangkien1703/dual-sub-replay/releases/download/v1.7.2/update-from-v1.7.1.patch",
+                "https://github.com/longdang193/subtitle-mine/releases/download/v1.7.2/update-from-v1.7.1.patch",
                 "a".repeat(64),
                 2_600_000,
             )

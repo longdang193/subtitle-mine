@@ -47,11 +47,11 @@ class AppNoticesUiTest {
     private fun update(critical: Boolean = false) =
         AppUpdate(
             versionName = "1.9.0",
-            downloadUrl = "https://github.com/hoangkien1703/dual-sub-replay/releases/download/v1.9.0/DualSub-Replay.apk",
+            downloadUrl = "https://github.com/longdang193/subtitle-mine/releases/download/v1.9.0/DualSub-Replay.apk",
             sha256 = "136c5c6363625a137e1b07cd4fcc6e00fd64ae23bfca427cfeff01ff038f080e",
             checksumUrl = null,
             sizeBytes = 34_251_919,
-            pageUrl = "https://github.com/hoangkien1703/dual-sub-replay/releases/tag/v1.9.0",
+            pageUrl = "https://github.com/longdang193/subtitle-mine/releases/tag/v1.9.0",
             critical = critical,
         )
 
@@ -185,7 +185,7 @@ class AppNoticesUiTest {
                 "    at com.kienhoang.dualsubreplay.ui.AppViewModel.open(AppViewModel.kt:10)"
         CrashReports.showForTest(CrashRecord(System.currentTimeMillis(), CrashKind.CRASH, "1.9.40", details))
         composeRule.setContent { DualSubTheme { AppNoticesHost() } }
-        composeRule.onNodeWithText("Linami closed unexpectedly last time.").assertIsDisplayed()
+        composeRule.onNodeWithText("Subtitle Mine closed unexpectedly last time.").assertIsDisplayed()
         composeRule.onNodeWithTag("crash_notice_not_now").assertIsDisplayed()
         // The card itself: the CI emulator's own "isn't responding" dialog can cover a whole-screen shot.
         saveUiEvidence("crash-notice", composeRule.onNodeWithTag("crash_notice").captureToImage())
@@ -204,7 +204,7 @@ class AppNoticesUiTest {
     fun aFreezeCardCanBeClosedWithNotNow() {
         CrashReports.showForTest(CrashRecord(System.currentTimeMillis(), CrashKind.FREEZE, "1.9.40", "\"main\" prio=5 tid=1 Blocked"))
         composeRule.setContent { DualSubTheme { AppNoticesHost() } }
-        composeRule.onNodeWithText("Linami stopped responding last time.").assertIsDisplayed()
+        composeRule.onNodeWithText("Subtitle Mine stopped responding last time.").assertIsDisplayed()
         composeRule.onNodeWithTag("crash_notice_not_now").performClick()
         composeRule.waitUntil(5_000) { composeRule.onAllNodes(hasTestTag("crash_notice")).fetchSemanticsNodes().isEmpty() }
         composeRule.onNodeWithTag("problem_report_text").assertDoesNotExist()

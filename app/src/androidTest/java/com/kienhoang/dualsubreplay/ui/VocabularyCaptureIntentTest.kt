@@ -1,0 +1,55 @@
+package com.kienhoang.dualsubreplay.ui
+
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VocabularyCaptureIntentTest {
+    @Test
+    fun intentIsTargetedPlainTextWithExactOffsetsAndNoTrustFlags() {
+        val payload = SubtitleMinePayload("💡 Hallo Welt", "Welt", 9, 13)
+        val intent = vocabularyCaptureIntent(payload)!!
+        assertEquals(Intent.ACTION_SEND, intent.action)
+        assertEquals("text/plain", intent.type)
+        assertEquals("io.vocabularycapture", intent.`package`)
+        assertEquals(payload.sentence, intent.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(payload.expression, intent.getStringExtra(EXTRA_SELECTED_EXPRESSION))
+        assertEquals(payload.start, intent.getIntExtra(EXTRA_SELECTION_START, -1))
+        assertEquals(payload.end, intent.getIntExtra(EXTRA_SELECTION_END, -1))
+        assertEquals(
+            setOf(Intent.EXTRA_TEXT, EXTRA_SELECTED_EXPRESSION, EXTRA_SELECTION_START, EXTRA_SELECTION_END),
+            intent.extras!!.keySet(),
+        )
+        assertNull(intent.data)
+        assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    }
+
+    @Test
+    fun invalidOffsetsOmitAllSelectionExtras() {
+        val intent = vocabularyCaptureIntent(SubtitleMinePayload("ich mag Tee", "Tee", 0, 3))!!
+        assertEquals("ich mag Tee", intent.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(setOf(Intent.EXTRA_TEXT), intent.extras!!.keySet())
+    }
+
+    @Test
+    fun missingReceiverDoesNotCrashOrOpenAnotherApp() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        var attempted = false
+        val missing =
+            object : ContextWrapper(target) {
+                override fun startActivity(intent: Intent) {
+                    attempted = true
+                    assertEquals("io.vocabularycapture", intent.`package`)
+                    throw ActivityNotFoundException()
+                }
+            }
+        assertFalse(sendToVocabularyCapture(missing, SubtitleMinePayload("Hallo Welt")))
+        assertTrue(attempted)
+    }
+}

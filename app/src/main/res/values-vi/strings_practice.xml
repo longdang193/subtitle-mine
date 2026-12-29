@@ -15,6 +15,8 @@
     <string name="practice_empty_hint">Chạm vào một từ trong phụ đề, chọn “%1$s”, rồi chạm vào “%2$s”.</string>
     <string name="practice_next_review">Lần ôn tiếp theo: %1$s</string>
     <string name="practice_pronounce">Phát âm</string>
+    <string name="practice_mine">Khai thác từ vựng</string>
+    <string name="practice_mine_unavailable">Cài đặt hoặc cập nhật Vocabulary Capture để khai thác từ vựng từ phụ đề.</string>
     <string name="practice_open_google_translate">Mở trong Google Dịch</string>
     <string name="phrase_add_to_anki">Thêm vào Anki</string>
     <string name="phrase_translate_again">Dịch lại (AI)</string>

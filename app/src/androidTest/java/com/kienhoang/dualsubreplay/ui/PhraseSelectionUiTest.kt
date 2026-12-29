@@ -1,5 +1,7 @@
 package com.kienhoang.dualsubreplay.ui
 
+import android.content.ContextWrapper
+import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +12,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -92,6 +95,7 @@ class PhraseSelectionUiTest {
         translateAgain: ((SubtitleSegment) -> Unit)? = null,
         originalLine: String = original,
         otherMeanings: (suspend (String, Boolean, String?) -> List<String>)? = null,
+        mineIntent: ((Intent) -> Unit)? = null,
     ) {
         val controller = PhraseSelectionController()
         controller.actions =
@@ -155,8 +159,23 @@ class PhraseSelectionUiTest {
                         scope,
                     ).apply { settings = StudySettings(sendTo = FlashcardApp.ANKICONNECT) }
                 }
+            val local = LocalContext.current
+            val mineContext =
+                remember(local, mineIntent) {
+                    if (mineIntent == null) {
+                        local
+                    } else {
+                        object : ContextWrapper(local) {
+                            override fun startActivity(intent: Intent) = mineIntent(intent)
+                        }
+                    }
+                }
             DualSubTheme {
-                CompositionLocalProvider(LocalPhraseSelection provides controller, LocalStudyTools provides tools.takeIf { anki }) {
+                CompositionLocalProvider(
+                    LocalPhraseSelection provides controller,
+                    LocalStudyTools provides tools.takeIf { anki },
+                    LocalContext provides mineContext,
+                ) {
                     CompactSubtitleCard(
                         segment = SubtitleSegment(1, 1_000, 3_000, originalLine, translated),
                         active = true,
@@ -427,6 +446,25 @@ class PhraseSelectionUiTest {
             assertEquals(1, pauses)
             assertEquals(0, replays)
         }
+    }
+
+    @Test
+    fun mineSendsTheOriginalSentenceAndSelectionOnlyWhenClicked() {
+        val sent = mutableListOf<Intent>()
+        showCard(mineIntent = { sent += it })
+        tapWord(original, "looking")
+        compose.runOnIdle { assertTrue(sent.isEmpty()) }
+        compose.onNodeWithTag("phrase_mine").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            val intent = sent.single()
+            assertEquals("io.vocabularycapture", intent.`package`)
+            assertEquals(original, intent.getStringExtra(Intent.EXTRA_TEXT))
+            assertEquals("looking", intent.getStringExtra(EXTRA_SELECTED_EXPRESSION))
+            assertEquals(original.indexOf("looking"), intent.getIntExtra(EXTRA_SELECTION_START, -1))
+        }
+        compose.onNodeWithTag("phrase_action_bar").assertDoesNotExist()
+        tapWord(translated, "mong")
+        compose.onNodeWithTag("phrase_mine").assertDoesNotExist()
     }
 
     @Test
