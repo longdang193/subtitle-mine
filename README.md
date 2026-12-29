@@ -10,13 +10,13 @@ Personal Android language-learning fork of [Linami (formerly DualSub Replay)](ht
 
 ## Build status
 
-The app identity is `io.vocabularycapture.subtitlemine`; it can coexist with upstream Linami and is manually updated. Upstream app updates and remote switch/message polling are not enabled for this distinct package. There is no published or verified installable APK yet. Use a separate signing key; never replace the official Linami app or upload its signing material.
+The app identity is `io.vocabularycapture.subtitlemine`; it can coexist with upstream Linami and is manually updated. Upstream app updates and remote switch/message polling are not enabled for this distinct package. Check [Releases](https://github.com/longdang193/subtitle-mine/releases) for verified preview APKs and their limitations. Previews use a separate test signing key; an existing installation can only be updated by an APK signed with the same key. Never replace the official Linami app or publish signing material.
 
-The original app's architecture and build requirements are preserved: Android SDK 37.2, JDK 17, and the pinned Gradle wrapper. See [the upstream build and user documentation](https://github.com/hoangkien1703/dual-sub-replay) for inherited functionality. This fork is tested against synthetic captions only; native device and live YouTube behavior need verification.
+The original app's architecture and build requirements are preserved: Android SDK 37.2, JDK 21 for the pinned Gradle daemon (Java 17 source compatibility), and the pinned Gradle wrapper. See [the upstream build and user documentation](https://github.com/hoangkien1703/dual-sub-replay) for inherited functionality. This fork is tested against synthetic captions only; native device and live YouTube behavior need verification.
 
 ## Maintain the fork
 
-Keep `main` aligned with upstream and keep this fork's changes on the `subtitle-mine` branch. Sync upstream, merge the new upstream main into that branch, resolve only relevant conflicts, and repeat the focused tests before building a new APK. Do not run upstream publishing, signing, remote messaging or Play workflows from this fork.
+Keep `main` as the maintained Subtitle Mine fork. Merge new upstream changes through a separate branch, resolve only relevant conflicts, and repeat the focused tests before building a new APK. Do not run upstream publishing, signing, remote messaging or Play workflows from this fork.
 
 ```sh
 ./gradlew testDebugUnitTest --tests '*VocabularyCaptureLinkTest'
