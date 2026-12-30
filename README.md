@@ -6,7 +6,7 @@ Personal Android language-learning fork of [Linami (formerly DualSub Replay)](ht
 
 - On the original-language subtitle, tap a word or select a phrase, then tap **Mine** in the configurable tap bar.
 - Subtitle Mine shares the complete available original sentence and exact selected range to [Vocabulary Capture](https://github.com/longdang193/vocabulary-capture). If the source cannot establish the full sentence or selection, it sends the actual cue without inventing text.
-- The receiver opens its existing review flow; no automatic AI calls or Anki writes are added by the sender. The exact-selection receiver is being developed in [Vocabulary Capture PR #7](https://github.com/longdang193/vocabulary-capture/pull/7). The EPUB-only beta does not have that receiver and uses a separate package.
+- The sender uses Android's result-based activity launch so the updated Vocabulary Capture receiver can authenticate the actual caller and its public signing certificate. With Smart Mine enabled in Vocabulary Capture, a verified complete subtitle sentence triggers one whole-sentence vocabulary generation. Otherwise the existing review panel opens. No AI request or Anki write is made by Subtitle Mine itself; + Add expression in the receiver retains the exact selected term. Older receiving versions still accept a normal text share.
 
 ## Build status
 
@@ -27,9 +27,8 @@ The upstream [MIT license](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.m
 
 ### Manual fork build
 
-The **Subtitle Mine manual APK build** workflow can be run on this fork's main
-branch using GitHub Actions → Run workflow. It assembles the app, verifies the
-five focused Mine tests and retains an APK, checksum, signing report and exact
+The **Subtitle Mine manual APK build** workflow can be run on a selected branch of this fork using GitHub Actions → Run workflow. It assembles the app, verifies the
+five focused Mine tests, compiles Android instrumentation checks, and retains an APK, checksum, signing report and exact
 source commit as a workflow artifact. It never publishes a release or sends
 messages automatically. For a published preview, re-sign this checked APK using
 the separately retained fork signing key and verify the certificate before

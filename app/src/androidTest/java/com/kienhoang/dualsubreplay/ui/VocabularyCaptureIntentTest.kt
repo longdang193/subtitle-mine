@@ -1,5 +1,6 @@
 package com.kienhoang.dualsubreplay.ui
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
@@ -35,6 +36,31 @@ class VocabularyCaptureIntentTest {
         val intent = vocabularyCaptureIntent(SubtitleMinePayload("ich mag Tee", "Tee", 0, 3))!!
         assertEquals("ich mag Tee", intent.getStringExtra(Intent.EXTRA_TEXT))
         assertEquals(setOf(Intent.EXTRA_TEXT), intent.extras!!.keySet())
+    }
+
+    @Test
+    fun wrappedActivityUsesResultBasedLaunchSoAndroidIdentifiesCaller() {
+        var received: Intent? = null
+        var code = -1
+        val host =
+            object : Activity() {
+                @Suppress("DEPRECATION")
+                override fun startActivityForResult(
+                    intent: Intent,
+                    requestCode: Int,
+                ) {
+                    received = intent
+                    code = requestCode
+                }
+            }
+        val wrapped = ContextWrapper(ContextWrapper(host))
+        assertEquals(host, mineHostActivity(wrapped))
+        assertTrue(sendToVocabularyCapture(wrapped, SubtitleMinePayload("Hallo Welt.")))
+        assertTrue(code >= 0)
+        assertEquals("io.vocabularycapture", received!!.`package`)
+        assertEquals(Intent.ACTION_SEND, received!!.action)
+        assertEquals("Hallo Welt.", received!!.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(0, received!!.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     @Test

@@ -12,11 +12,11 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'longdang193/subtitle-mine' && github.ref == 'refs/heads/main'
+    if: github.repository == 'longdang193/subtitle-mine' && github.ref_type == 'branch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout fork main
+      - name: Checkout selected fork branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -45,7 +45,7 @@ jobs:
           bash ./gradlew --no-daemon --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs='-Xmx1500m -Dfile.encoding=UTF-8' \
             -Pkotlin.daemon.jvmargs='-Xmx2400m -XX:+UseG1GC' \
-            :app:assembleDebug :app:testDebugUnitTest --tests '*VocabularyCaptureLinkTest' --stacktrace
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests '*VocabularyCaptureLinkTest' --stacktrace
 
       - name: Verify package and signing
         run: |
