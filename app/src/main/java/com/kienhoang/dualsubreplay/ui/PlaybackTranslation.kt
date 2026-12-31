@@ -63,39 +63,64 @@ internal fun withUpgrades(
 ): List<SubtitleSegment> {
     val lookup = upgrades.lookup
     val sentences = HashSet<List<String>>()
-    return rows.indices.fold(rows) { current, index ->
+    // Streaming replies often contain just one cached sentence. Scan once for it;
+    // only build the full index if another sentence actually needs a lookup.
+    var searchedSentence = false
+    var sentenceRows: Map<Pair<String, List<Int>>, List<Int>>? = null
+    var updated: MutableList<SubtitleSegment>? = null
+    for (index in rows.indices) {
+        val current = updated ?: rows
         val row = current[index]
+        val sentence = row.sentence
         val texts = rowTranslationTexts(row)
-        if (row.sentence != null && !sentences.add(texts)) return@fold current
-        val translated = lookup(texts.first())?.trim() ?: return@fold current
-        if (alreadyShows(current, row, translated)) return@fold current
-        val prefixes =
-            row.sentence?.let {
-                texts
-                    .drop(1)
-                    .map(lookup)
-                    .takeIf { found -> found.all { it != null } }
-                    ?.filterNotNull()
+        if (sentence != null && !sentences.add(texts)) continue
+        val translated = lookup(texts.first())?.trim() ?: continue
+        val indices =
+            when {
+                sentence == null -> listOf(index)
+                !searchedSentence -> {
+                    searchedSentence = true
+                    rows.indices.filter { i ->
+                        rows[i].sentence?.let { it.text == sentence.text && it.cuts == sentence.cuts } == true
+                    }
+                }
+                else -> {
+                    val groups = sentenceRows ?: indexSentenceRows(rows).also { sentenceRows = it }
+                    groups.getValue(sentence.text to sentence.cuts)
+                }
             }
-        withTranslation(current, index, translated, prefixes)
+        if (alreadyShows(current, indices, translated)) continue
+        val prefixes =
+            sentence?.let {
+                texts.drop(1).map(lookup).takeIf { found -> found.all { it != null } }?.filterNotNull()
+            }
+        val slices = sentence?.let { translationSlices(translated, it.text.length, it.cuts, prefixes) }
+        val output = updated ?: rows.toMutableList().also { updated = it }
+        for (rowIndex in indices) {
+            val old = output[rowIndex]
+            val text = if (slices == null) translated else slices.getOrElse(checkNotNull(old.sentence).index) { "" }
+            output[rowIndex] = old.copy(translatedText = text)
+        }
     }
+    return updated ?: rows
 }
 
-/** Whether every row of [row]'s sentence in [rows] is translated and together they read as part of [translated]. */
+private fun indexSentenceRows(rows: List<SubtitleSegment>): Map<Pair<String, List<Int>>, List<Int>> {
+    val groups = HashMap<Pair<String, List<Int>>, MutableList<Int>>()
+    rows.forEachIndexed { index, row ->
+        row.sentence?.let { groups.getOrPut(it.text to it.cuts) { mutableListOf() }.add(index) }
+    }
+    return groups
+}
+
+/** Whether every row of the sentence is translated and together they read as part of [translated]. */
 private fun alreadyShows(
     rows: List<SubtitleSegment>,
-    row: SubtitleSegment,
+    indices: List<Int>,
     translated: String,
 ): Boolean {
-    val sentence = row.sentence
-    val parts =
-        if (sentence == null) {
-            listOf(row)
-        } else {
-            rows.filter { other -> other.sentence.let { it != null && it.text == sentence.text && it.cuts == sentence.cuts } }
-        }
-    if (parts.any { it.translatedText == null }) return false
-    val shown = parts.joinToString("") { it.translatedText.orEmpty() }.filterNot(Char::isWhitespace)
+    if (indices.any { rows[it].translatedText == null }) return false
+    val shown = indices.joinToString("") { rows[it].translatedText.orEmpty() }.filterNot(Char::isWhitespace)
     return shown.isNotEmpty() && shown in translated.filterNot(Char::isWhitespace)
 }
 
