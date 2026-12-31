@@ -106,7 +106,8 @@
         const start=times[i],event=events.get(start);
         for(const row of event.remove)active.delete(row);
         for(const row of event.add)active.add(row);
-        const text=[...active].map(row=>row.text).join(' ');
+        let text='';
+        for(const row of active){text+=(text?' ':'')+row.text;if(text.length>4000)break}
         if(text&&text.length<=4000)out.push({start,end:times[i+1],text,sentence:text,offset:0});
         else if(text)out.push({start,end:times[i+1],text:'',sentence:'',offset:0,nativeOnly:true});
       }

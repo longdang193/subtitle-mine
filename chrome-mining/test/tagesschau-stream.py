@@ -20,6 +20,8 @@ def ttml(first, second):
         f'<tt:p begin="00:00:01.000" end="00:00:03.000"><tt:span>{first}</tt:span></tt:p>'
         f'<tt:p begin="00:00:03.000" end="00:00:05.000"><tt:span>{second}</tt:span></tt:p>'
         '<tt:p begin="00:00:07.000" end="00:00:09.000">Weiter geht es.</tt:p>'
+        '<tt:p begin="00:00:10.000" end="00:00:14.000">Erste Stimme.</tt:p>'
+        '<tt:p begin="00:00:11.000" end="00:00:13.000">Zweite Stimme.</tt:p>'
     ) + '</tt:div></tt:body></tt:tt>'
 def player(identifier, number):
     return (
@@ -142,6 +144,8 @@ with tempfile.TemporaryDirectory(prefix='subtitle-tagesschau-') as tmp:
             assert worker.evaluate('received.at(-1).message')=={
                 'watchUrl':origin+'/multimedia/video',
                 'payload':{'type':'mine','sentence':'Das dritte Video ist neu.','expression':'neu','start':21,'end':24}}
+            seek('third',11.5,'Erste Stimme. Zweite Stimme.')
+            seek('third',13.5,'Erste Stimme.')
             assert not errors,errors
             print('PASS Tagesschau: exact TTML handoff, two-player selection and pause/resume, timed navigation, scoped native preference, source race and player replacement')
         finally:context.close()

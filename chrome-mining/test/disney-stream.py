@@ -23,8 +23,8 @@ fixture = """<!doctype html><meta charset=utf-8>
   timed-text-override-region { display: block; position: absolute; top: 400px; left: 80px; width: 550px; }
   ad-badge-overlay { display: block; }
 </style>
+<disney-web-player id="old-player" style="display:none"><video id="stale" class="hive-video" muted src="/fixture.mp4"></video><timed-text-override-region>Alter Titel.</timed-text-override-region></disney-web-player>
 <disney-web-player id="player">
-  <video id="stale" class="hive-video" muted src="/fixture.mp4"></video>
   <video class="hive-video" id="film" muted src="/fixture.mp4"></video>
 </disney-web-player>
 <!-- The native caption renderer is a sibling, not inside the player's video branch. -->
@@ -34,7 +34,8 @@ fixture = """<!doctype html><meta charset=utf-8>
   const v = document.querySelector('#film');
   const nativePlay = HTMLMediaElement.prototype.play;
   const nativePause = HTMLMediaElement.prototype.pause;
-  window.calls=[]; window.rawCalls=[];
+  window.calls=[]; window.rawCalls=[]; window.oldCalls=[];
+  document.querySelector("#old-player").mediaPlayer={pause(){oldCalls.push("pause")},play(){oldCalls.push("play")}};
   for(const name of ['play','pause']) {
     const orig=HTMLMediaElement.prototype[name];
     v[name]=function(){ rawCalls.push(name); return orig.call(this); };
@@ -132,14 +133,14 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
                 "payload":{"type":"mine","sentence":"Das ist mein Haus.","expression":"Haus","start":13,"end":17}}
             assert all(row == ["pause"] for row in page.evaluate("window.calls"))
             assert page.evaluate("window.calls.length")>=1
-            assert page.evaluate("window.rawCalls") == []
+            assert page.evaluate("window.rawCalls") == [] and page.evaluate("window.oldCalls") == []
             assert page.evaluate("document.querySelector('#film').paused")
             page.keyboard.press("Space")
             page.wait_for_function("!document.querySelector('#film').paused")
             page.keyboard.press("Space")
             page.wait_for_function("document.querySelector('#film').paused")
             assert page.evaluate("window.calls.slice(-2)") == [["play"],["pause"]]
-            assert page.evaluate("window.rawCalls") == []
+            assert page.evaluate("window.rawCalls") == [] and page.evaluate("window.oldCalls") == []
             # A caption update outside the player branch must be observed even
             # while video is paused, not require a timeupdate tick.
             page.evaluate("setCaption('Ein anderer Satz.')")
