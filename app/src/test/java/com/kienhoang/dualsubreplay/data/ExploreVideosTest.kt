@@ -255,6 +255,14 @@ class ExploreVideosTest {
     }
 
     @Test
+    fun subtitleMineAndItsVariantsUseBundledCatalogWithoutRemoteConfig() {
+        assertFalse(usesManagedRemoteConfig(SUBTITLE_MINE_PACKAGE))
+        assertFalse(usesManagedRemoteConfig("$SUBTITLE_MINE_PACKAGE.preview"))
+        assertFalse(usesManagedRemoteConfig("$SUBTITLE_MINE_PACKAGE.play"))
+        assertTrue(usesManagedRemoteConfig(OFFICIAL_APPLICATION_ID))
+    }
+
+    @Test
     fun theListIsReadOnceADayAndRightAfterAnUpdate() {
         val day = 24 * 3_600_000L
         val installed = 10 * day

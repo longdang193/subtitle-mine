@@ -16,7 +16,7 @@ class StarPromptTest {
         assertFalse(starPromptDue(saved, 2, playBuild = true))
         assertTrue(starPromptDue(saved, 2, playBuild = false))
         assertTrue(projectShareUrl(true) == PLAY_STORE_PAGE_URL)
-        assertTrue(projectShareUrl(false) == PROJECT_SITE_URL)
+        assertEquals("https://github.com/longdang193/subtitle-mine", projectShareUrl(false))
     }
 
     private val hour = 60L * 60 * 1000

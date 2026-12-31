@@ -711,8 +711,7 @@ html:not(.js) .nojs-shot {
 }
 
 /* Sections */
-.home main > section,
-.home .tester-wrap {
+.home main > section {
   border-top: 0;
 }
 
@@ -737,19 +736,66 @@ html:not(.js) .nojs-shot {
   text-align: center;
 }
 
-.home .tester {
-  border-color: var(--glass-line);
+/* Google Play version or GitHub version: what each one has */
+.versions {
+  padding: 24px 0 40px;
+  scroll-margin-top: 90px;
+}
+
+.versions h2 {
+  margin: 0 0 24px;
+  font-size: clamp(26px, 3.2vw, 38px);
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.versions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.version-card {
+  padding: 24px 28px;
+  border: 1px solid var(--glass-line);
+  border-radius: 20px;
   background:
     linear-gradient(120deg, rgb(46 168 245 / 0.14), rgb(15 82 186 / 0.14) 60%, transparent),
     var(--glass);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
 }
 
-.home .tester .button.primary {
-  border: 0;
-  background: linear-gradient(110deg, var(--accent), var(--sapphire));
-  color: #fff;
+.version-card h3 {
+  margin: 0 0 12px;
+  font-size: 22px;
+}
+
+.version-card ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+}
+
+.version-card li + li {
+  margin-top: 8px;
+}
+
+.versions-move {
+  max-width: 46em;
+  margin: 20px auto 0;
+  color: var(--muted);
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .versions-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .version-card {
+    padding: 20px;
+  }
 }
 
 /* What the app is for: shown from the first paint, no reveal */
@@ -1271,7 +1317,7 @@ html:not(.js) .step-shots img,
     pointer-events: auto;
   }
 
-  .dl-bar img {
+  .dl-bar > img {
     flex: none;
     border-radius: 8px;
   }
@@ -1284,12 +1330,28 @@ html:not(.js) .step-shots img,
     text-overflow: ellipsis;
   }
 
-  .dl-bar .btn {
-    flex: none;
-    min-height: 46px;
-    margin-left: auto;
-    padding: 0 20px;
-    font-size: 15px;
+  .dl-bar .play-badge {
+    margin: 4px 4px 4px auto;
+  }
+
+  /* On phones the buttons stack, so all of them take the badge's width and none looks bigger than Google Play. */
+  .cta2:has(.play-badge) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .final .cta2:has(.play-badge) {
+    align-items: center;
+  }
+
+  .cta2 .play-badge img {
+    width: 243px;
+    height: 72px;
+  }
+
+  .cta2:has(.play-badge) .btn {
+    width: 243px;
+    padding: 0 16px;
   }
 }
 
@@ -1397,10 +1459,6 @@ html:not(.js) .step-shots img,
     width: 100%;
   }
 
-  .dl-bar .btn {
-    width: auto;
-  }
-
   .nav2 {
     padding-left: 12px;
   }
@@ -1434,15 +1492,6 @@ html:not(.js) .step-shots img,
   .nav2 .gh span:not([hidden]) {
     padding-left: 6px;
     font-size: 13px;
-  }
-
-  /* No room for the name next to the button: show the icon and a wider button instead of a cut-off name. */
-  .dl-bar b {
-    display: none;
-  }
-
-  .dl-bar .btn {
-    flex: 1;
   }
 }
 

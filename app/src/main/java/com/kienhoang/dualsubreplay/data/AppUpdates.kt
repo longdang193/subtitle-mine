@@ -7,6 +7,10 @@ internal const val UPDATE_RELEASES_PAGE_URL = "https://github.com/$UPDATE_REPOSI
 internal const val UPDATE_PREVIEW_PAGE_URL = "$UPDATE_RELEASES_PAGE_URL/tag/preview"
 internal const val OFFICIAL_APPLICATION_ID = "com.kienhoang.dualsubreplay"
 
+/** Subtitle Mine uses bundled configuration and manual releases, including its package variants. */
+internal fun usesManagedRemoteConfig(applicationId: String): Boolean =
+    applicationId != SUBTITLE_MINE_PACKAGE && !applicationId.startsWith("$SUBTITLE_MINE_PACKAGE.")
+
 /** No release APK is near this; a bigger download is refused. */
 internal const val MAX_UPDATE_BYTES = 150L * 1024 * 1024
 

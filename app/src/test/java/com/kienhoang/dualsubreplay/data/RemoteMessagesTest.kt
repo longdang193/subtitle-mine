@@ -124,6 +124,7 @@ class RemoteMessagesTest {
     @Test
     fun linksMayOnlyOpenTheProjectsOwnPages() {
         assertTrue(isAllowedMessageLink("https://github.com/longdang193/subtitle-mine/releases"))
+        assertFalse(isAllowedMessageLink("https://github.com/hoangkien1703/dual-sub-replay/releases"))
         assertTrue(isAllowedMessageLink("https://hoangkien1703.github.io/dual-sub-replay/"))
         assertTrue(isAllowedMessageLink("https://linamiapp.com/"))
         assertTrue(isAllowedMessageLink("https://linamiapp.com/vi/"))
@@ -217,7 +218,33 @@ class RemoteMessagesTest {
         val file = listOf("remote-config/messages.json", "../remote-config/messages.json").map { File(it) }.first { it.exists() }
         val source = JSONObject(file.readText())
         val messages = source.getJSONArray("messages")
+        // This is the inherited, inactive Linami template. Keep validating its structure without
+        // treating links to upstream GitHub announcements as authorized fork destinations.
+        val upstream = "https://github.com/hoangkien1703/dual-sub-replay"
+        val expectedIds = mutableListOf<String>()
+        val allIds = mutableListOf<String>()
+        val normalized = JSONObject(file.readText())
+        val normalizedMessages = normalized.getJSONArray("messages")
+        for (index in 0 until messages.length()) {
+            val item = messages.getJSONObject(index)
+            val id = item.getString("id")
+            allIds += id
+            val links = item.optJSONArray("links") ?: JSONArray()
+            var upstreamLink = false
+            for (linkIndex in 0 until links.length()) {
+                val url = links.getJSONObject(linkIndex).getString("url")
+                if (url == upstream || url.startsWith("$upstream/")) {
+                    upstreamLink = true
+                    assertFalse(isAllowedMessageLink(url))
+                    normalizedMessages.getJSONObject(index).getJSONArray("links").getJSONObject(linkIndex)
+                        .put("url", url.replaceFirst(upstream, "https://github.com/$UPDATE_REPOSITORY"))
+                }
+            }
+            if (!upstreamLink) expectedIds += id
+        }
         val parsed = parseSignedPayload(source.put("signed_at", 1L).toString())!!.messages
-        assertEquals("every message in the file must pass the app's rules", messages.length(), parsed.size)
+        assertEquals("only upstream GitHub destinations should be rejected", expectedIds, parsed.map { it.id })
+        val normalizedParsed = parseSignedPayload(normalized.put("signed_at", 1L).toString())!!.messages
+        assertEquals("every template message must pass the remaining rules", allIds, normalizedParsed.map { it.id })
     }
 }

@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1057,12 +1058,29 @@ internal fun ColumnScope.ExploreLines(
     active: Int,
     onSeek: (Long) -> Unit,
     onWord: (WordTap) -> Unit,
+    showOriginal: Boolean = true,
+    showTranslation: Boolean = true,
 ) {
     study.selection?.let { line -> StudySelection(line, source, target, onWord) { study.selection = null } }
     val list = rememberLazyListState()
     val followScroll = remember { FollowScroll() }
     var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false } }
+    // A tapped line becomes the playing one a moment later; the list follows again from there.
+    var tapped by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) {
+                follow = false
+                tapped = -1
+            }
+        }
+    }
+    LaunchedEffect(active, tapped) {
+        if (tapped >= 0 && active == tapped) {
+            follow = true
+            tapped = -1
+        }
+    }
     if (!follow) {
         TextButton(onClick = {
             follow = true
@@ -1092,13 +1110,17 @@ internal fun ColumnScope.ExploreLines(
                     segment = segment,
                     active = index == active,
                     fontScale = state.fontScale * study.scale,
-                    showTranslation = !study.hidden,
+                    showOriginal = showOriginal,
+                    showTranslation = showTranslation && !study.hidden,
                     originalColor = subtitleColor(state.originalColorKey, appThemeIsLight()),
                     translatedColor = subtitleColor(state.translatedColorKey, appThemeIsLight()),
                     highlightColor = subtitleColor(state.highlightColorKey, appThemeIsLight()),
                     thirdText = if (study.hidden) null else third[segment.originalText],
                     thirdLanguage = state.thirdLanguage,
-                    onReplay = { onSeek(segment.startMs) },
+                    onReplay = {
+                        tapped = index
+                        onSeek(segment.startMs)
+                    },
                     wordLearningEnabled = state.wordLearningEnabled && source != null,
                     wordLearningTarget = state.wordLearningTarget,
                     tapToLearnEnabled = state.tapToLearnEnabled && source != null,

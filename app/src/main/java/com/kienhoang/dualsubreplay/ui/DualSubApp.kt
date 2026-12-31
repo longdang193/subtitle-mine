@@ -19,20 +19,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -448,9 +453,7 @@ private fun SelectedWordDialog(
     }
 }
 
-private enum class PlayerPanel { NONE, SIDE, OVER_VIDEO, BUBBLE }
-
-private fun DualSubUiState.playerPanel(
+internal fun DualSubUiState.playerPanel(
     pinned: Boolean,
     nativeDialogVisible: Boolean,
     tvLayout: Boolean,
@@ -610,12 +613,15 @@ private fun DualSubExperience(
         }
     val nativeDialogVisible by youtubeNativeDialogVisible.collectAsStateWithLifecycle()
     val playerFrame by youtubePlayerFrame.collectAsStateWithLifecycle()
+    val videoFullscreen by youtubeFullscreenActive.collectAsStateWithLifecycle()
     val pinned = LocalVideoWindow.current?.pinned == true
     // The TV layout opens on TV home and always keeps the panel beside the video.
     val tvLayout = LocalTvLayout.current
     var tvHomeShown by rememberSaveable { mutableStateOf(true) }
     val panel = state.playerPanel(pinned, nativeDialogVisible, tvLayout, configuration.orientation, effectivePlayerMode)
     val sideBySide = panel == PlayerPanel.SIDE
+    val fullscreenPanel =
+        state.fullscreenPanel(videoFullscreen, panel, tvLayout, configuration.orientation, effectivePlayerMode)
     val contentInsets = playerInsets(pinned, configuration.orientation)
     val liveCaptionCaptureEnabled = shouldCaptureCaptionsForPresentation(state, effectivePlayerMode)
 
@@ -661,19 +667,19 @@ private fun DualSubExperience(
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                // The holiday greeting runs across the whole bar, under the two buttons drawn after it.
-                Box(Modifier.fillMaxWidth().statusBarsPadding()) { HolidayBannerSlot(holiday) }
-                // Top-aligned: a button moved below a corner camera hole leaves the other one where it was.
-                Row(Modifier.fillMaxWidth().statusBarsPadding(), verticalAlignment = Alignment.Top) {
-                    Box(Modifier.clearOfCornerCutout(start = true, TOP_BAR_BUTTON_WIDTH, TOP_BAR_BUTTON_HEIGHT)) { menuButton() }
-                    Spacer(Modifier.weight(1f))
-                    // Translation problems show here instead of interrupting the video: in the
-                    // assistant panel when the assistant is on, otherwise in their own icon.
-                    val tryGoogleAgain = LocalTranslationEngineActions.current?.tryGoogleAgain ?: {}
-                    Box(Modifier.clearOfCornerCutout(start = false, TOP_BAR_BUTTON_WIDTH, TOP_BAR_BUTTON_HEIGHT)) {
+                TopBarCorners(
+                    cutouts = rememberCutoutBoxes(),
+                    modifier = Modifier.statusBarsPadding(),
+                    // The holiday greeting runs across the whole bar, under the two buttons.
+                    behind = { HolidayBannerSlot(holiday) },
+                    start = { menuButton() },
+                    end = {
+                        // Translation problems show here instead of interrupting the video: in the
+                        // assistant panel when the assistant is on, otherwise in their own icon.
+                        val tryGoogleAgain = LocalTranslationEngineActions.current?.tryGoogleAgain ?: {}
                         TopBarAssistantOrIssueButton(state, appProblems(state, tryGoogleAgain, onRetry), tryGoogleAgain, onRetry)
-                    }
-                }
+                    },
+                )
             }
         }) { innerPadding ->
             Box(
@@ -687,6 +693,35 @@ private fun DualSubExperience(
                 val hideWithBubblePulse = {
                     bubbleArrivalPulse += 1
                     onHideSubtitles()
+                }
+                val dividerAndSidePanel: @Composable RowScope.(WindowInsets) -> Unit = { edge ->
+                    LandscapeSplitDivider(
+                        videoFraction = landscapeVideoFraction,
+                        dragState = splitDragState,
+                        onDragStopped = {
+                            layoutPreferences
+                                .edit()
+                                .putFloat(
+                                    LANDSCAPE_VIDEO_FRACTION_PREFERENCE,
+                                    landscapeVideoFraction,
+                                ).apply()
+                        },
+                    )
+                    SideSubtitlePanel(
+                        state = state,
+                        modifier =
+                            Modifier
+                                .weight(1f - landscapeVideoFraction)
+                                .fillMaxHeight()
+                                .windowInsetsPadding(edge)
+                                .testTag("subtitle_timeline"),
+                        onHide = hideWithBubblePulse,
+                        onSettings = { showQuickSettings = true },
+                        onLongPressSettings = openLayoutSettings,
+                        onRetry = onRetry,
+                        onWordClick = onWordClick,
+                        onReplay = replayTappedLine,
+                    )
                 }
                 // Single call site on purpose: branching around SingleYouTubePage would
                 // leave composition and destroy the persistent WebView on every rotation.
@@ -706,6 +741,13 @@ private fun DualSubExperience(
                             tabActions = tabActions,
                             exploreActions = exploreActions,
                             onWebBrowserPageChanged = onWebBrowserPageChanged,
+                            webSettings =
+                                WebVideoSettings(
+                                    onSourceChange,
+                                    onTargetChange,
+                                    onCaptionVisibilityChange,
+                                    onOpenAll = { showSettings = true },
+                                ),
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     } else {
@@ -725,9 +767,23 @@ private fun DualSubExperience(
                                             state,
                                             liveCaptionCaptureEnabled,
                                             effectivePlayerMode,
+                                            fullscreen = videoFullscreen && fullscreenPanel != FullscreenPanel.SIDE,
                                         ),
                                     captionTrackTarget = captionTrackTarget(state),
-                                    fullscreenOverlay = fullscreenLearningOverlay,
+                                    fullscreenOverlay = {
+                                        fullscreenLearningOverlay?.invoke(this)
+                                        if (fullscreenPanel == FullscreenPanel.BUBBLE) {
+                                            FullscreenPanelBubble(bubbleArrivalPulse, onShowSubtitles)
+                                        }
+                                    },
+                                    fullscreenPanel =
+                                        if (fullscreenPanel == FullscreenPanel.SIDE) {
+                                            // Nothing else is at that edge in fullscreen, so a camera there would cover the panel's X.
+                                            { dividerAndSidePanel(WindowInsets.displayCutout.only(WindowInsetsSides.End)) }
+                                        } else {
+                                            null
+                                        },
+                                    fullscreenVideoFraction = landscapeVideoFraction,
                                     modifier =
                                         Modifier
                                             .weight(if (sideBySide) landscapeVideoFraction else 1f)
@@ -740,33 +796,12 @@ private fun DualSubExperience(
                         }
                     }
 
-                    if (sideBySide) {
-                        LandscapeSplitDivider(
-                            videoFraction = landscapeVideoFraction,
-                            dragState = splitDragState,
-                            onDragStopped = {
-                                layoutPreferences
-                                    .edit()
-                                    .putFloat(
-                                        LANDSCAPE_VIDEO_FRACTION_PREFERENCE,
-                                        landscapeVideoFraction,
-                                    ).apply()
-                            },
-                        )
-                        SideSubtitlePanel(
-                            state = state,
-                            modifier =
-                                Modifier
-                                    .weight(1f - landscapeVideoFraction)
-                                    .fillMaxHeight()
-                                    .testTag("subtitle_timeline"),
-                            onHide = hideWithBubblePulse,
-                            onSettings = { showQuickSettings = true },
-                            onLongPressSettings = openLayoutSettings,
-                            onRetry = onRetry,
-                            onWordClick = onWordClick,
-                            onReplay = replayTappedLine,
-                        )
+                    if (fullscreenPanel == FullscreenPanel.SIDE) {
+                        // Behind fullscreen: keep the panel's place, so the page under it isn't laid out again.
+                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.weight(1f - landscapeVideoFraction))
+                    } else if (sideBySide) {
+                        dividerAndSidePanel(WindowInsets(0))
                     }
                 }
 
@@ -856,10 +891,12 @@ private fun DualSubExperience(
         }
     }
     if (showSettings) {
+        val webVideo = state.browserTabs.active?.webBrowser == true
         SubtitleSettingsDialog(
+            webVideo = webVideo,
             autoPronounce = state.autoPronounce,
             onAutoPronounceChange = onAutoPronounceChange,
-            sourcePreference = sourceChoiceSelection(state),
+            sourcePreference = if (webVideo) state.sourcePreference else sourceChoiceSelection(state),
             targetLanguage = state.targetLanguage,
             recentTargetLanguages = state.recentTargetLanguages,
             availableSourceLanguages = state.availableSourceLanguages,
@@ -939,6 +976,7 @@ private fun NonYouTubeTabPane(
     tabActions: BrowserTabActions,
     exploreActions: ExploreActions?,
     onWebBrowserPageChanged: (String) -> Unit,
+    webSettings: WebVideoSettings,
     modifier: Modifier = Modifier,
 ) {
     if (activeTab == null || exploreActions == null) {
@@ -957,6 +995,7 @@ private fun NonYouTubeTabPane(
                 account = account,
                 onPageChanged = onWebBrowserPageChanged,
                 onPageTitle = tabActions.pageTitle,
+                settings = webSettings,
                 modifier = modifier,
             )
         }

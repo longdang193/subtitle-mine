@@ -54,12 +54,16 @@
     <string name="explore_float">Üzən</string>
     <string name="explore_dock">Sabit</string>
     <string name="explore_study">Öyrən</string>
+    <string name="explore_list">Siyahı</string>
+    <string name="web_menu_translate_page">Səhifəni tərcümə et</string>
+    <string name="web_menu_remove_bookmark">Əlfəcini sil</string>
     <string name="explore_fit">Sığdır</string>
     <string name="explore_fill">Doldur</string>
     <string name="explore_original">Orijinal</string>
     <string name="explore_hide">Tərcüməni gizlət</string>
     <string name="explore_tab_videos">YouTube videoları</string>
     <string name="explore_tab_files">Fayllar və veb</string>
+    <string name="explore_no_videos">Hazırda video yoxdur. Sonra yenidən yoxlayın.</string>
     <string name="explore_all">Hamısı</string>
     <string name="explore_all_of">Hamısı: %1$s</string>
     <string name="explore_level_beginner">Başlanğıc</string>

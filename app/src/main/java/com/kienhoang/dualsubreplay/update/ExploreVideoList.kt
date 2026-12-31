@@ -7,6 +7,7 @@ import com.kienhoang.dualsubreplay.data.MAX_EXPLORE_VIDEOS_BYTES
 import com.kienhoang.dualsubreplay.data.ProblemArea
 import com.kienhoang.dualsubreplay.data.ProblemLog
 import com.kienhoang.dualsubreplay.data.parseExploreVideos
+import com.kienhoang.dualsubreplay.data.usesManagedRemoteConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +26,7 @@ private const val LAST_CHECK_KEY = "last_check"
 private val CHECK_EVERY_MS = TimeUnit.DAYS.toMillis(1)
 
 /**
- * Explore's list of videos (GitHub build, docs/specs/2026-12-24-explore-video-shelves.md). The APK carries a copy, so
+ * Explore's list of videos (both builds, docs/specs/2026-12-24-explore-video-shelves.md). The APK carries a copy, so
  * the shelves work at once and offline. Opening Explore also reads the newest list from the project's `main` branch,
  * at most once a day and only while Tell me about new versions is on, like the remote switches: no cookies, no
  * identifiers. It shows the next time Explore opens, so shelves never move under a finger.
@@ -36,6 +37,10 @@ internal object ExploreVideoList {
 
     suspend fun load(context: Context): List<ExploreVideo> {
         val app = context.applicationContext
+        // The fork receives the bundled catalog with manually published APKs; no extra refresh or cache state.
+        if (!usesManagedRemoteConfig(app.packageName)) {
+            return withContext(Dispatchers.IO) { read { app.assets.open(LIST_FILE).use { it.readBytes().decodeToString() } } }
+        }
         val videos =
             withContext(Dispatchers.IO) {
                 val saved = savedFile(app)

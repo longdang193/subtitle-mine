@@ -66,6 +66,7 @@ import com.kienhoang.dualsubreplay.data.YouTubeUrlParser
 import com.kienhoang.dualsubreplay.data.applyAiSentenceBreaks
 import com.kienhoang.dualsubreplay.data.captionDownloadProblem
 import com.kienhoang.dualsubreplay.data.captionLineStep
+import com.kienhoang.dualsubreplay.data.captionProblemCode
 import com.kienhoang.dualsubreplay.data.createSiteCaptionProvider
 import com.kienhoang.dualsubreplay.data.immersionLanguage
 import com.kienhoang.dualsubreplay.data.isYouTubeVideoId
@@ -282,6 +283,7 @@ class AppViewModel internal constructor(
             state = _state,
             onOpenVideo = ::openVideo,
             onClearVideo = ::clearActiveVideo,
+            onTabsChanged = { tabs -> WebTabIcons.prune(application, activeWebTabIconKeys(tabs)) },
         )
 
     private val wordLearning =
@@ -292,7 +294,7 @@ class AppViewModel internal constructor(
             vocabulary = vocabulary,
             lineCorrections = translations.lineCorrections,
             aiTransport = { aiTransport },
-            translateText = translations::translateText,
+            translateText = translations::translateSelection,
             translateWordsForLinks = translations::translateWordsForLinks,
             askOtherMeanings = translations::otherMeanings,
             videoTitle = ::videoTitle,
@@ -419,6 +421,7 @@ class AppViewModel internal constructor(
 
     init {
         settings.remove(KARAOKE_TIMING_MODE_PREFERENCE)
+        WebTabIcons.prune(application, activeWebTabIconKeys(tabStore.value))
         preferences.registerOnSharedPreferenceChangeListener(visibilityListener)
         settings.readPageTokenMode(pageTranscripts)
         pageTranscripts.onTokenLearned = { needed -> settings.putBoolean(PAGE_TOKEN_NEEDED_PREFERENCE, needed) }
@@ -743,6 +746,14 @@ class AppViewModel internal constructor(
      * A track is kept for this video only; its language becomes the preference for later videos.
      */
     fun setSourcePreference(language: String) {
+        // A web tab has its own player. Do not validate against or reload the previous YouTube video.
+        val tab = _state.value.browserTabs.active
+        if (tab?.webBrowser == true) {
+            if (language != "auto" && !TranslationLanguages.isSupported(language)) return
+            settings.putString("preferred_caption_language", language)
+            _state.update { it.copy(sourcePreference = language, pickedTrack = null) }
+            return
+        }
         // Any pick in the list ends "Text on the video" and live AI captions; picking the same captions again just brings them back.
         leaveScreenText()
         leaveLiveAudio()
@@ -1470,7 +1481,7 @@ class AppViewModel internal constructor(
             transcribe = { wav, lengthMs -> geminiSubtitles.audioPart(wav, lengthMs) },
             translate = { source, target, lines -> translations.translateWordsForLinks(source, target, lines) },
             selectWord = { selection -> _state.update { it.copy(selectedLearningWord = selection) } },
-            translateText = translations::translateText,
+            translateText = translations::translateSelection,
             meaningInContext = { selection, segments -> wordLearning.meaningInContext(selection, segments) },
             saveSelection = { selection, meaning -> wordLearning.saveFromSelection(selection, meaning, videoExample = false) },
         )
@@ -2118,8 +2129,11 @@ class AppViewModel internal constructor(
         downloadError: Exception,
     ): String {
         val pageProblem = pageTranscripts.problem(videoId)
-        // Only the step names and the error's kind: never the video, its title or its captions.
-        ProblemLog.record(ProblemArea.CAPTIONS, "page ${pageProblem?.name ?: "none"}; download ${downloadError.captionDownloadProblem()}")
+        // Only step names, counts and the error's kind: never the video, its title or its captions.
+        ProblemLog.record(
+            ProblemArea.CAPTIONS,
+            captionProblemCode(pageProblem, pageTranscripts.problemDetail(videoId), downloadError.captionDownloadProblem()),
+        )
         val page =
             when (pageProblem) {
                 PageTranscriptProblem.NO_ANSWER -> text(R.string.status_transcript_page_no_answer)

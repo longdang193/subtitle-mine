@@ -2,11 +2,14 @@ package com.kienhoang.dualsubreplay.ui
 
 import com.kienhoang.dualsubreplay.R
 import com.kienhoang.dualsubreplay.data.AiSubtitlePart
+import com.kienhoang.dualsubreplay.data.RawCaptionCue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,6 +21,127 @@ class WebBrowserSessionTest {
             translate = { src, tgt, lines -> translate(src, tgt, lines) },
             selectWord = {},
         )
+
+    @Test
+    fun savedLanguagesWinInEitherArrivalOrderAndChangingThemReusesCachedTracks() =
+        runTest(UnconfinedTestDispatcher()) {
+            val actions = fakeActions { src, dst, lines -> lines.map { "$src-$dst:$it" } }
+            val session = WebBrowserSession(actions, this, "en", "vi") {}
+            val cue = "WEBVTT\n\n00:00.000 --> 00:04.000\n"
+            val english = "https://example.test/track_eng_3.ass?token=xyz"
+            val vietnamese = "https://example.test/track_vie_18.ass"
+            session.onVideoState(true, 1000, 5000, false)
+            session.onSubtitlePayload("", cue + "Xin chào", vietnamese)
+            assertEquals(WebSubtitleTier.NONE, session.tier)
+            session.onSubtitlePayload("", cue + "Hello", english)
+            session.onSubtitlePayload("", cue + "Xin chào", vietnamese)
+            session.onActiveCue("Xin chào", "vi")
+            assertEquals("en-vi:Hello", session.currentOverlaySegment()?.translatedText)
+
+            session.updateLanguages("vi", "ja")
+            assertEquals("vi-ja:Xin chào", session.currentOverlaySegment()?.translatedText)
+            session.updateLanguages("vi", "fr")
+            assertEquals("vi-fr:Xin chào", session.currentOverlaySegment()?.translatedText)
+            session.updateLanguages("de", "fr")
+            assertNull(session.currentOverlaySegment())
+            session.onPageNavigated()
+            session.updateLanguages("en", "vi")
+            assertTrue(session.trackCues.isEmpty())
+        }
+
+    @Test
+    fun trackThatArrivesInPartsKeepsShowingLinesAndItsTranslations() =
+        runTest(UnconfinedTestDispatcher()) {
+            val asked = mutableListOf<String>()
+            val actions =
+                fakeActions { _, _, lines ->
+                    asked += lines
+                    lines.map { "tr:$it" }
+                }
+            val session = WebBrowserSession(actions, this, "en", "vi") {}
+            session.onVideoState(true, 1000, 60_000, false)
+            session.onTextTrackCues("en", """[{"s":0,"e":4000,"t":"One"}]""")
+            assertEquals("tr:One", session.currentOverlaySegment()?.translatedText)
+
+            session.onTextTrackCues("en", """[{"s":0,"e":4000,"t":"One"},{"s":30000,"e":34000,"t":"Two"}]""")
+            session.onActiveCue("Two", "en")
+            assertEquals("tr:One", session.currentOverlaySegment()?.translatedText)
+            session.onVideoState(true, 31_000, 60_000, false)
+            assertEquals("tr:Two", session.currentOverlaySegment()?.translatedText)
+            assertEquals(listOf("One", "Two"), asked)
+        }
+
+    @Test
+    fun partsThatArriveDuringATranslationAreTranslatedToo() =
+        runTest(UnconfinedTestDispatcher()) {
+            val firstReply = CompletableDeferred<Unit>()
+            val actions =
+                ExploreActions(
+                    transcribe = { _, _ -> AiSubtitlePart("", emptyList()) },
+                    translate = { _, _, lines ->
+                        if ("One" in lines) firstReply.await()
+                        lines.map { "tr:$it" }
+                    },
+                    selectWord = {},
+                )
+            val session = WebBrowserSession(actions, this, "en", "vi") {}
+            session.onVideoState(true, 1000, 60_000, false)
+            session.onTextTrackCues("en", """[{"s":0,"e":4000,"t":"One"}]""")
+            session.onTextTrackCues("en", """[{"s":0,"e":4000,"t":"One"},{"s":30000,"e":34000,"t":"Two"}]""")
+            firstReply.complete(Unit)
+            assertEquals(listOf("tr:One", "tr:Two"), session.trackSegments().map { it.translatedText })
+        }
+
+    @Test
+    fun subtitleFilesThatArriveInPiecesKeepEveryLineAndAskForEachTranslationOnce() =
+        runTest(UnconfinedTestDispatcher()) {
+            val asked = mutableListOf<String>()
+            val actions =
+                fakeActions { _, _, lines ->
+                    asked += lines
+                    lines.map { "tr:$it" }
+                }
+            val session = WebBrowserSession(actions, this, "en", "vi") {}
+            session.onVideoState(true, 1_000, 60_000, false)
+            val head = "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:"
+            session.onSubtitlePayload("en", head + "0\n\n00:01.000 --> 00:03.000\n<i>One</i>", "https://a.test/en/1.vtt")
+            session.onSubtitlePayload("en", head + "540000\n\n00:01.000 --> 00:03.000\nTwo", "https://a.test/en/2.vtt")
+            session.onTextTrackCues("en", """[{"s":1000,"e":3000,"t":"<i>One</i>"}]""", "subtitles:English:")
+            assertEquals(listOf("One" to 1_000L, "Two" to 7_000L), session.trackSegments().map { it.originalText to it.startMs })
+            assertEquals(listOf("tr:One", "tr:Two"), session.trackSegments().map { it.translatedText })
+            assertEquals(listOf("One", "Two"), asked)
+        }
+
+    @Test
+    fun articleControlsAndPageLanguageAreIndependentOfVideoLanguages() =
+        runTest(UnconfinedTestDispatcher()) {
+            val session = WebBrowserSession(fakeActions(), this, "en", "vi") {}
+            session.onTextTrackCues("en-US", """[{"s":0,"e":2000,"t":"Hello"}]""")
+            session.onTextTrackCues("vi", """[{"s":0,"e":2000,"t":"Xin chào"}]""")
+            session.chooseSourceLanguage("de")
+            session.chooseTargetLanguage("fr")
+            session.setBilingualRead(true)
+            session.onBilingualBlocks(session.readerRun, "es", """[{"id":"${session.readerRun}_1_0","text":"Text"}]""")
+            assertEquals("de", session.readerSource)
+            assertEquals("fr", session.readerTarget)
+            assertEquals("en", session.resolvedSourceCode())
+            assertEquals("vi", session.targetLanguage)
+            assertEquals("tr:Hello", session.trackSegments().single().translatedText)
+        }
+
+    @Test
+    fun trackLabelsWinOverFileHintsAndAutoPrefersAnotherLanguageThanTheTarget() =
+        runTest(UnconfinedTestDispatcher()) {
+            assertEquals("ko", webTrackLanguage("ko-KR", "movie.en.vtt"))
+            assertEquals("fr", webTrackLanguage("", "https://files.test/track?lang=fra"))
+            assertEquals("ja", webTrackLanguage("", "movie.jpn.srt"))
+            assertEquals("es", webTrackLanguage("Spanish"))
+            val session = WebBrowserSession(fakeActions(), this, "auto", "vi") {}
+            session.onTextTrackCues("vi", """[{"s":0,"e":2000,"t":"Xin chào"}]""")
+            session.onTextTrackCues("ja", """[{"s":0,"e":2000,"t":"こんにちは"}]""")
+            assertEquals("ja", session.resolvedSourceCode())
+            assertEquals("tr:こんにちは", session.trackSegments().single().translatedText)
+        }
 
     @Test
     fun attachesLocalSubtitleFileAndTranslatesWithoutAi() =
@@ -61,6 +185,22 @@ class WebBrowserSessionTest {
             val error = session.useSubtitleText("Just plain text without timestamps", "notes.txt")
             assertEquals(R.string.explore_file_no_times, error)
             assertEquals(WebSubtitleTier.NONE, session.tier)
+        }
+
+    @Test
+    fun previewCuesCannotClaimOrReplaceTheTranslatedDialogue() =
+        runTest(UnconfinedTestDispatcher()) {
+            val session = WebBrowserSession(fakeActions(), this, initialSource = "en", initialTarget = "vi") {}
+            session.onVideoState(present = true, positionMs = 1_500L, durationMs = 30_000L, paused = false)
+            val preview = "WEBVTT\n\n00:00.000 --> 00:05.000\nsprite.webp#xywh=0,0,160,90"
+            session.onSubtitlePayload("en", preview)
+            assertEquals(WebSubtitleTier.NONE, session.tier)
+
+            session.onSubtitlePayload("en", "[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello")
+            session.onSubtitlePayload("en", preview)
+            assertEquals(WebSubtitleTier.TRACK, session.tier)
+            assertEquals("Hello", session.trackSegments().single().originalText)
+            assertEquals("tr:Hello", session.currentOverlaySegment()?.translatedText)
         }
 
     @Test
@@ -153,4 +293,116 @@ class WebBrowserSessionTest {
             testScheduler.advanceUntilIdle()
             assertEquals(R.string.status_translation_unavailable_retry, session.readerStatus)
         }
+
+    private fun WebBrowserSession.at(
+        positionMs: Long,
+        durationMs: Long = 120_000L,
+    ) = onVideoState(present = true, positionMs = positionMs, durationMs = durationMs, paused = false)
+
+    @Test
+    fun aFinishedLineStaysThroughAPauseAndGoesInALongSilence() =
+        runTest(UnconfinedTestDispatcher()) {
+            val session = WebBrowserSession(fakeActions(), this, "en", "vi") {}
+            session.at(1_000L)
+            session.onTextTrackCues(
+                "en",
+                """[{"s":1000,"e":3000,"t":"One"},{"s":11000,"e":13000,"t":"Two"},{"s":60000,"e":62000,"t":"Three"}]""",
+            )
+
+            fun shown(positionMs: Long): String? {
+                session.at(positionMs)
+                return session.currentOverlaySegment()?.originalText
+            }
+            assertNull(shown(500L))
+            assertEquals("One", shown(2_000L))
+            assertEquals("One", shown(10_900L))
+            assertEquals("Two", shown(11_000L))
+            assertEquals("Two", shown(18_000L))
+            assertNull(shown(18_100L))
+            assertNull(shown(59_900L))
+            assertEquals("Three", shown(60_000L))
+        }
+
+    @Test
+    fun aPageThatClearsItsLineKeepsThePanelShowing() =
+        runTest(UnconfinedTestDispatcher()) {
+            val session = WebBrowserSession(fakeActions(), this, "en", "vi") {}
+            session.at(10_000L)
+            session.onDomCaption("Hello there")
+            session.at(12_000L)
+            session.onDomCaption("")
+            assertEquals("Hello there", session.currentOverlaySegment()?.originalText)
+            assertEquals("tr:Hello there", session.currentOverlaySegment()?.translatedText)
+            session.at(17_500L)
+            assertNull(session.currentOverlaySegment())
+        }
+
+    @Test
+    fun linesAPageShowsOneByOneMakeAListThatCanBePlayedAgain() =
+        runTest(UnconfinedTestDispatcher()) {
+            val session = WebBrowserSession(fakeActions(), this, "en", "vi") {}
+            session.at(10_000L)
+            session.onDomCaption("I")
+            session.onDomCaption("I know")
+            session.at(12_000L)
+            session.onDomCaption("")
+            session.at(13_000L)
+            session.onDomCaption("So do we")
+            assertEquals(listOf("I know", "So do we"), session.trackSegments().map { it.originalText })
+            assertEquals(listOf("tr:I know", "tr:So do we"), session.trackSegments().map { it.translatedText })
+            assertEquals(listOf(9_700L, 12_700L), session.trackSegments().map { it.startMs })
+
+            // Played again from the list: the page shows the same line, and the list does not grow.
+            session.at(9_700L)
+            session.onDomCaption("")
+            assertEquals(0, session.currentLineIndex())
+            session.at(10_100L)
+            session.onDomCaption("I")
+            session.onDomCaption("I know")
+            assertEquals(2, session.trackSegments().size)
+            assertEquals(0, session.currentLineIndex())
+
+            session.onPageNavigated()
+            assertTrue(session.trackSegments().isEmpty())
+        }
+
+    @Test
+    fun aLineWhoseTranslationFailedIsAskedForAgainWithTheNext() =
+        runTest(UnconfinedTestDispatcher()) {
+            var works = false
+            val session =
+                WebBrowserSession(fakeActions { _, _, lines -> lines.map { if (works) "tr:$it" else null } }, this, "en", "vi") {}
+            session.at(10_000L)
+            session.onDomCaption("One")
+            assertTrue(session.translationFailed)
+            works = true
+            session.at(13_000L)
+            session.onDomCaption("Two")
+            assertEquals(listOf("tr:One", "tr:Two"), session.trackSegments().map { it.translatedText })
+        }
+
+    @Test
+    fun aCueTheBrowserAnnouncesKeepsItsOwnTimes() =
+        runTest(UnconfinedTestDispatcher()) {
+            val session = WebBrowserSession(fakeActions(), this, "en", "vi") {}
+            session.at(5_200L)
+            session.onActiveCue("Hello", "en", 5_000L, 7_000L)
+            assertEquals(5_000L..7_000L, session.trackSegments().single().let { it.startMs..it.endMs })
+            session.at(6_000L)
+            assertEquals("Hello", session.currentOverlaySegment()?.originalText)
+        }
+
+    @Test
+    fun aTrackSentPieceByPieceBuildsOneListAndAnotherTrackReplacesIt() {
+        fun cue(
+            start: Long,
+            text: String,
+        ) = RawCaptionCue(start, start + 2_000L, text)
+        val first = listOf(cue(0L, "One"), cue(3_000L, "Two"))
+        val both = joinTrackParts(first, listOf(cue(3_000L, "Two"), cue(6_000L, "Three")))
+        assertEquals(listOf("One", "Two", "Three"), both.map { it.text })
+        assertSame(both, joinTrackParts(both, first))
+        val other = listOf(cue(100L, "Uno"), cue(3_100L, "Dos"))
+        assertEquals(other, joinTrackParts(both, other))
+    }
 }

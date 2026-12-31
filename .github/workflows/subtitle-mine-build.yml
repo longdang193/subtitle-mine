@@ -1,7 +1,10 @@
-name: Subtitle Mine manual APK build
+name: Subtitle Mine validation and manual APK build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -12,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'longdang193/subtitle-mine' && github.ref_type == 'branch'
+    if: github.repository == 'longdang193/subtitle-mine' && (github.event_name == 'pull_request' || github.ref_type == 'branch')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -20,6 +23,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Test upstream sync safety
+        run: python3 -m unittest discover -s tools/subtitle_mine_ci -p 'test_*.py' -v
 
       - name: Set up Java 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -38,14 +44,16 @@ jobs:
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      - name: Assemble debug APK and run focused tests
+      - name: Assemble debug APK and run all JVM unit tests
         run: |
           set -euo pipefail
           bash ./gradlew --no-daemon --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs='-Xmx1500m -Dfile.encoding=UTF-8' \
             -Pkotlin.daemon.jvmargs='-Xmx2400m -XX:+UseG1GC' \
-            :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests '*VocabularyCaptureLinkTest' --stacktrace
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --stacktrace
 
       - name: Verify package and signing
         run: |
@@ -59,7 +67,10 @@ jobs:
           grep -q "^application-label:'Subtitle Mine Preview'" dist/badging.txt
           unzip -tq dist/Subtitle-Mine-build.apk
           python3 - <<'PY'
-          import zipfile, xml.etree.ElementTree as ET
+          import re, zipfile, xml.etree.ElementTree as ET
+          from pathlib import Path
+          version = re.search(r"^package: .*versionCode='([0-9]+)'", Path("dist/badging.txt").read_text(), re.M)
+          assert version and int(version.group(1)) >= 36, "APK version code must not regress below Preview 2"
           with zipfile.ZipFile("dist/Subtitle-Mine-build.apk") as z:
               dex = [z.read(n) for n in z.namelist() if n.startswith("classes") and n.endswith(".dex")]
               for marker in (b"io.vocabularycapture.extra.SELECTED_EXPRESSION", b"io.vocabularycapture.extra.SELECTION_START", b"io.vocabularycapture.extra.SELECTION_END"):
@@ -71,6 +82,7 @@ jobs:
           (cd dist && sha256sum Subtitle-Mine-build.apk > SHA256SUMS.txt)
 
       - name: Retain verified build artifact
+        if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref_name, 'upstream-sync-candidate/')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: subtitle-mine-apk-${{ github.sha }}

@@ -8,14 +8,23 @@ private const val DEFAULT_CUE_DURATION_MS = 3_000L
 
 private val VTT_OR_SRT_TIME_LINE =
     Regex("""^\s*((?:\d{1,2}:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)""")
+private val VTT_STREAM_CLOCK = Regex("""^X-TIMESTAMP-MAP=(.+)$""", RegexOption.MULTILINE)
+private val STREAM_CLOCK_TICKS = Regex("""MPEGTS:(\d{1,12})""")
+private val STREAM_CLOCK_LOCAL = Regex("""LOCAL:([\d:.]+)""")
+private const val STREAM_TICKS_PER_MS = 90L
 private val TTML_PARAGRAPH_REGEX =
     Regex("""<p\b([^>]*)>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val TTML_BR_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
 private val WHITESPACE_REGEX = Regex("""\s+""")
-private val SUBTITLE_URL_EXTENSIONS = listOf(".vtt", ".srt", ".ttml", ".dfxp")
+private val SUBTITLE_URL_EXTENSIONS = listOf(".vtt", ".srt", ".ttml", ".dfxp", ".ass", ".ssa")
+private val ASS_CONTENT_TYPES = setOf("text/ssa", "text/ass", "text/x-ssa", "text/x-ass", "application/x-ssa", "application/x-ass")
+private val PREVIEW_CUE = Regex("""\S+#xywh=(?:pixel:)?\d+,\d+,\d+,\d+""", RegexOption.IGNORE_CASE)
+private val ASS_TIME = Regex("""\d{1,2}:[0-5]\d:[0-5]\d\.\d{1,3}""")
+private val ASS_BREAK = Regex("""\\[Nnh]""")
+private val ASS_DRAWING = Regex("""\{[^{}]*\\p[1-9]""")
 
-/** True when [url] or [contentType] looks like a WebVTT, SRT, or TTML/DFXP subtitle track. */
+/** True when [url] or [contentType] looks like a WebVTT, SRT, ASS/SSA or TTML/DFXP subtitle track. */
 internal fun isSubtitleResource(
     url: String,
     contentType: String? = null,
@@ -25,7 +34,8 @@ internal fun isSubtitleResource(
         type.contains("text/vtt") ||
         type.contains("application/ttml") ||
         type.contains("application/x-subrip") ||
-        type.contains("text/srt")
+        type.contains("text/srt") ||
+        type.substringBefore(';').trim() in ASS_CONTENT_TYPES
     ) {
         return true
     }
@@ -34,7 +44,7 @@ internal fun isSubtitleResource(
 }
 
 /**
- * Parses WebVTT (`.vtt`), SRT (`.srt`), or TTML/DFXP (`.ttml`/`.xml`) subtitle payloads
+ * Parses WebVTT (`.vtt`), SRT (`.srt`), ASS/SSA or TTML/DFXP (`.ttml`/`.xml`) subtitle payloads
  * intercepted from HTML5 web video players into sorted [RawCaptionCue] entries.
  */
 internal fun parseWebSubtitleDocument(content: String): List<RawCaptionCue> {
@@ -47,15 +57,36 @@ internal fun parseWebSubtitleDocument(content: String): List<RawCaptionCue> {
             .trim()
     if (clean.isEmpty()) return emptyList()
     val cues =
-        if (isTtmlDocument(clean)) {
-            parseTtmlCues(clean)
-        } else {
-            parseVttOrSrtCues(clean.lines())
+        when {
+            clean.startsWith("[Script Info]", ignoreCase = true) || clean.startsWith("[Events]", ignoreCase = true) -> parseAssCues(clean)
+            isTtmlDocument(clean) -> parseTtmlCues(clean)
+            else -> parseVttOrSrtCues(clean.lines())
         }
     return cues
         .filter { it.text.isNotBlank() && it.startMs >= 0L }
         .sortedBy { it.startMs }
         .take(MAX_WEB_SUBTITLE_CUES)
+}
+
+/**
+ * Where the times of a WebVTT part begin on the clock of its stream (HLS `X-TIMESTAMP-MAP`, RFC 8216 section 3.5),
+ * or null without one. Parts whose own times start again from zero differ here, by how far apart they are.
+ */
+internal fun webVttClockMs(content: String): Long? {
+    val map = VTT_STREAM_CLOCK.find(content.take(1_024).replace('\r', '\n'))?.groupValues?.get(1) ?: return null
+    val ticks =
+        STREAM_CLOCK_TICKS
+            .find(map)
+            ?.groupValues
+            ?.get(1)
+            ?.toLongOrNull() ?: return null
+    val local =
+        STREAM_CLOCK_LOCAL
+            .find(map)
+            ?.groupValues
+            ?.get(1)
+            ?.let(::subtitleTimeMs) ?: return null
+    return ticks / STREAM_TICKS_PER_MS - local
 }
 
 private fun isTtmlDocument(text: String): Boolean {
@@ -79,12 +110,49 @@ private fun parseVttOrSrtCues(lines: List<String>): List<RawCaptionCue> {
             index++
         }
         val text = cleanSubtitleText(body.toString())
-        if (text.isEmpty()) continue
+        if (text.isEmpty() || PREVIEW_CUE.matches(text)) continue
         val safeEnd = end?.takeIf { it > start } ?: (start + DEFAULT_CUE_DURATION_MS)
         cues += RawCaptionCue(start, safeEnd, text)
     }
     return cues
 }
+
+// Both ASS and SSA put free-form text last. Limit the split so dialogue keeps its commas.
+private fun parseAssCues(script: String): List<RawCaptionCue> {
+    val cues = mutableListOf<RawCaptionCue>()
+    var inEvents = false
+    var columns = AssColumns(start = 1, end = 2, count = 10)
+    for (raw in script.lineSequence()) {
+        val line = raw.trim()
+        when {
+            line.startsWith('[') -> inEvents = line.equals("[Events]", ignoreCase = true)
+            !inEvents -> continue
+            line.startsWith("Format:", ignoreCase = true) -> {
+                val fields = line.substringAfter(':').split(',').map { it.trim().lowercase() }
+                if (fields.last() != "text" || "start" !in fields || "end" !in fields) return emptyList()
+                columns = AssColumns(fields.indexOf("start"), fields.indexOf("end"), fields.size)
+            }
+            line.startsWith("Dialogue:", ignoreCase = true) -> {
+                val fields = line.substringAfter(':').split(',', limit = columns.count)
+                if (fields.size != columns.count) continue
+                val start = assTimeMs(fields[columns.start]) ?: continue
+                val end = assTimeMs(fields[columns.end]) ?: continue
+                if (end <= start || ASS_DRAWING.containsMatchIn(fields.last())) continue
+                val text = cleanSubtitleText(fields.last().replace(ASS_BREAK, " "))
+                if (text.isNotEmpty()) cues += RawCaptionCue(start, end, text)
+            }
+        }
+    }
+    return cues
+}
+
+private data class AssColumns(
+    val start: Int,
+    val end: Int,
+    val count: Int,
+)
+
+private fun assTimeMs(raw: String): Long? = raw.trim().takeIf(ASS_TIME::matches)?.let(::subtitleTimeMs)
 
 private fun parseTtmlCues(xml: String): List<RawCaptionCue> {
     val cues = ArrayList<RawCaptionCue>()
@@ -142,7 +210,7 @@ private fun xmlAttribute(
         ?.groupValues
         ?.getOrNull(1)
 
-private fun cleanSubtitleText(raw: String): String =
+internal fun cleanSubtitleText(raw: String): String =
     raw
         .replace(SUBTITLE_STYLE_CODE, "")
         .replace(HTML_TAG_REGEX, "")
