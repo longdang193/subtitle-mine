@@ -94,7 +94,7 @@ class AnkiDroidNotesTest {
         assertEquals("", ankiSourceLink("\"><script>", 0))
         assertEquals(
             "<a href=\"intent://www.youtube.com/watch?v=abcdefghijk&amp;t=0s#Intent;scheme=https;package=com.example.app;end\">" +
-                "Linami 0:00</a><a style=\"margin-left:12px\" " +
+                "Subtitle Mine 0:00</a><a style=\"margin-left:12px\" " +
                 "href=\"https://www.youtube.com/watch?v=abcdefghijk&amp;t=0s\">YouTube</a>",
             ankiSourceLink("abcdefghijk", -5, appPackage = "com.example.app"),
         )
