@@ -5,6 +5,9 @@
 #subtitle-mine-bar .sm-head{border-bottom:1px solid #414141}
 #subtitle-mine-bar .sm-title{font-weight:600;color:#f1f1f1}
 #subtitle-mine-bar .sm-title:before{content:"";display:inline-block;width:7px;height:7px;background:#56c5b7;border-radius:50%;margin-right:7px}
+#subtitle-mine-bar .sm-head-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#subtitle-mine-bar .sm-native-caption{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
+#subtitle-mine-bar .sm-native-caption input{margin:0;accent-color:#56c5b7;cursor:pointer}
 #subtitle-mine-bar .sm-nav{display:flex;gap:5px}
 #subtitle-mine-bar button{border:1px solid #484848;border-radius:5px;background:#292929;color:#f1f1f1;font:inherit;min-width:32px;padding:4px 9px;cursor:pointer}
 #subtitle-mine-bar button:hover{background:#404040}
@@ -17,4 +20,4 @@
 #subtitle-mine-bar .sm-status{color:#7edbd0}
 #subtitle-mine-bar .sm-status.sm-error{color:#ffc19d}
 #subtitle-mine-bar :focus-visible{outline:2px solid #65ddd0;outline-offset:2px}
-html.subtitle-mine-active .ytp-caption-window-container{display:none!important}
+html.subtitle-mine-active:not(.subtitle-mine-show-native) .ytp-caption-window-container{display:none!important}
