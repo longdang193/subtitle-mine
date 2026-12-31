@@ -4,7 +4,7 @@
   let sourceTrackKey='', streamRevision=0, transcriptEpoch=0;
   let transcript=null;
   const listening=SubtitleMineListening.create(), listeningKey='subtitleMineListening';
-  let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null;
+  let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null, listeningDisconnected=false;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
@@ -185,13 +185,26 @@
     try{
       await chrome.storage.local.set({[listeningKey]:mode});
       if(revision===listeningRevision)applyListeningMode(mode);
-    }catch{applyListeningMode(listeningMode);announce('Could not save Listening mode. Retry.',true)}
+    }catch(error){
+      // Chrome invalidates existing content-script contexts on extension
+      // reload. Retrying storage in that context cannot succeed. Stop
+      // automatic pauses in this stale document, but retain the saved
+      // preference for the next fresh page.
+      if(/extension context invalidated/i.test(String(error?.message||error))){
+        listeningDisconnected=true;listeningReady=false;
+        applyListeningMode('off');
+        announce('Subtitle Mine was reloaded. Refresh this tab to reconnect.',true);
+        return;
+      }
+      applyListeningMode(listeningMode);announce('Could not save Listening mode. Retry.',true);
+    }
     if(panel?.isConnected&&!panel.hidden&&document.activeElement===listeningControl)panel.focus({preventScroll:true});
   }
   function listeningStatus(valid){
     if(!listeningNote)return;
     let message='';
-    if(listeningMode!=='off'){
+    if(listeningDisconnected)message='Listening disconnected. Refresh this tab.';
+    else if(listeningMode!=='off'){
       if(listeningHeld!==null)message='Paused after '+(listeningMode==='chunk'?'chunk':'sentence')+' · Space to resume';
       else if(valid&&streamMode==='fragment')message='Listening pauses need timed subtitles; live fragments have no reliable end time.';
       else if(valid&&listeningPlan&&!listeningPlan[listeningMode].length)message='No '+(listeningMode==='chunk'?'chunk':'complete sentence')+' boundaries available.';
@@ -284,7 +297,7 @@
         }
       }
       listeningStatus(valid);
-    }else if(listeningNote?.textContent)listeningStatus(valid);
+    }else if(listeningDisconnected||listeningNote?.textContent)listeningStatus(valid);
     const index=valid?(listeningHeld!==null?heldListeningIndex():(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,time))):-1,
       playing=valid?(streamMode==='fragment'?(streamShown?index:-1):(listeningHeld===null&&index>=0&&time<cues[index].end?index:-1)):-1;
     if(index!==active||previousCues!==cues){active=index;drag=null;selection=null;draw(ad)}
