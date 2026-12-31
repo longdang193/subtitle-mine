@@ -30,3 +30,11 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) timed-text-override-re
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .hive-subtitle-renderer-wrapper,
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player .ardplayer-untertitel,
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player video::-webkit-media-text-track-container{opacity:0!important;transition:none!important}
+
+#subtitle-mine-bar .sm-translation-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#subtitle-mine-bar .sm-translation-option{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+#subtitle-mine-bar .sm-translation-option[hidden],#subtitle-mine-bar .sm-translation-line[hidden],#subtitle-mine-bar .sm-translation-line [hidden]{display:none!important}
+#subtitle-mine-bar .sm-translation-option select{max-width:180px;border:1px solid #484848;border-radius:4px;background:#292929;color:#f1f1f1;font:inherit;padding:3px 4px}
+#subtitle-mine-bar .sm-translation-line{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:3px 14px 9px;border-top:1px solid #303030;text-align:center;line-height:1.45;color:#c6d5e0;font-size:clamp(15px,1.5vw,19px);overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-translation-origin{font-size:11px;color:#a6b1bf;margin-left:4px}
+#subtitle-mine-bar .sm-translation-line button{font-size:12px}

@@ -10,7 +10,7 @@ Personal Android language-learning fork of [Linami (formerly DualSub Replay)](ht
 
 ## Chrome subtitle mining
 
-[Subtitle Mine for Chrome](chrome-mining/README.md) shows original subtitles below YouTube videos and opens the existing Windows AI Tools Vocabulary Capture review window with the full available sentence and selected expression. This separate lightweight extension reuses the original caption hook and parser, without loading translation, dictionaries or Anki integration.
+[Subtitle Mine for Chrome](chrome-mining/README.md) shows original subtitles below YouTube videos and opens the existing Windows AI Tools Vocabulary Capture review window with the full available sentence and selected expression. This separate lightweight extension reuses the original caption hook and parser, with optional subtitle translations but without loading dictionaries or direct Anki integration.
 
 ## Build status
 
