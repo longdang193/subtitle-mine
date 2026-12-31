@@ -4,7 +4,7 @@
   let sourceTrackKey='', streamRevision=0, transcriptEpoch=0;
   let transcript=null;
   const listening=SubtitleMineListening.create(), listeningKey='subtitleMineListening';
-  let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null;
+  let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null, listeningDisconnected=false;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
@@ -185,13 +185,26 @@
     try{
       await chrome.storage.local.set({[listeningKey]:mode});
       if(revision===listeningRevision)applyListeningMode(mode);
-    }catch{applyListeningMode(listeningMode);announce('Could not save Listening mode. Retry.',true)}
+    }catch(error){
+      // Chrome invalidates existing content-script contexts on extension
+      // reload. Retrying storage in that context cannot succeed. Stop
+      // automatic pauses in this stale document, but retain the saved
+      // preference for the next fresh page.
+      if(/extension context invalidated/i.test(String(error?.message||error))){
+        listeningDisconnected=true;listeningReady=false;
+        applyListeningMode('off');
+        announce('Subtitle Mine was reloaded. Refresh this tab to reconnect.',true);
+        return;
+      }
+      applyListeningMode(listeningMode);announce('Could not save Listening mode. Retry.',true);
+    }
     if(panel?.isConnected&&!panel.hidden&&document.activeElement===listeningControl)panel.focus({preventScroll:true});
   }
   function listeningStatus(valid){
     if(!listeningNote)return;
     let message='';
-    if(listeningMode!=='off'){
+    if(listeningDisconnected)message='Listening disconnected. Refresh this tab.';
+    else if(listeningMode!=='off'){
       if(listeningHeld!==null)message='Paused after '+(listeningMode==='chunk'?'chunk':'sentence')+' · Space to resume';
       else if(valid&&streamMode==='fragment')message='Listening pauses need timed subtitles; live fragments have no reliable end time.';
       else if(valid&&listeningPlan&&!listeningPlan[listeningMode].length)message='No '+(listeningMode==='chunk'?'chunk':'complete sentence')+' boundaries available.';
@@ -284,7 +297,7 @@
         }
       }
       listeningStatus(valid);
-    }else if(listeningNote?.textContent)listeningStatus(valid);
+    }else if(listeningDisconnected||listeningNote?.textContent)listeningStatus(valid);
     const index=valid?(listeningHeld!==null?heldListeningIndex():(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,time))):-1,
       playing=valid?(streamMode==='fragment'?(streamShown?index:-1):(listeningHeld===null&&index>=0&&time<cues[index].end?index:-1)):-1;
     if(index!==active||previousCues!==cues){active=index;drag=null;selection=null;draw(ad)}
@@ -461,7 +474,22 @@
     mine(Math.min(initial.from,w?+w.dataset.from:initial.lastFrom),Math.max(initial.to,w?+w.dataset.to:initial.lastTo));
   });
   document.addEventListener('pointercancel',()=>{if(drag){drag=null;draw()}});
-  document.addEventListener('keydown',e=>{
+  // Claim the full key gesture before the site's document/window handlers
+  // can toggle the same video. Never consume a Space keyup unless we
+  // actually claimed its keydown; editable/native controls remain intact.
+  let consumedSpace=false;
+  function consumeKey(e){
+    if(e.code==='Space')consumedSpace=true;
+    e.preventDefault();e.stopImmediatePropagation();
+  }
+  window.addEventListener('keyup',e=>{
+    if(e.isTrusted&&e.code==='Space'&&consumedSpace){
+      consumedSpace=false;e.preventDefault();e.stopImmediatePropagation();
+    }
+  },true);
+  window.addEventListener('blur',()=>{consumedSpace=false});
+  window.addEventListener('keydown',e=>{
+    if(e.isTrusted&&e.code==='Space'&&e.repeat&&consumedSpace){consumeKey(e);return}
     if(youtube&&e.isTrusted&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.key?.toLowerCase()==='c'&&watchId()&&
       !e.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false])'))respectCC();
     if(!e.isTrusted||!panel||panel.hidden||!playerVideo||watchId()!==videoId||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
@@ -469,19 +497,22 @@
     // A focused timestamp (or navigation button) normally activates on Space.
     // If Listening stopped the video, that would seek/replay instead of resume.
     // Keep Enter for button activation; don't intercept editable controls or words.
-    if(e.code==='Space'&&listeningHeld!==null&&playerVideo.paused&&
+    if(e.code==='Space'&&listeningHeld!==null&&
       target?.closest('#subtitle-mine-transcript .sm-tr-time,#subtitle-mine-bar .sm-nav button')&&liveContext()){
-      e.preventDefault();e.stopImmediatePropagation();
+      consumeKey(e);
       if(!e.repeat){panel.focus({preventScroll:true});playback(false)}return;
     }
-    if(target&&transcript?.handleKey(e,target))return;
+    if(target&&transcript?.handleKey(e,target)){if(e.code==='Space')consumedSpace=true;return}
     const word=target?.closest('#subtitle-mine-bar .sm-word');
-    if(word&&(e.code==='Enter'||e.code==='Space')){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)mine(+word.dataset.from,+word.dataset.to);return}
+    if(word&&(e.code==='Enter'||e.code==='Space')){consumeKey(e);if(!e.repeat)mine(+word.dataset.from,+word.dataset.to);return}
     if(e.code!=='Space'||target?.closest('input,textarea,select,button,[contenteditable]:not([contenteditable=false]),[role=button]'))return;
     // Native playback handles Space elsewhere, except when Listening mode
     // is holding a completed unit. Never steal Space from editable controls.
     if(!panel.contains(target)&&!transcript?.contains(target)&&(listeningHeld===null||!liveContext()))return;
-    e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)playback();
+    consumeKey(e);
+    // A held sentence requires resume, never a toggle that could pause a
+    // player which already started processing the same gesture.
+    if(!e.repeat)playback(listeningHeld===null);
   },true);
   function mount(){
     queued=false;const id=watchId();changeVideo(id);
