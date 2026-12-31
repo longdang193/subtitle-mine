@@ -218,6 +218,22 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             assert worker.evaluate("received.at(-1).message") == {
                 "watchUrl": origin+"/en-gb/video/fixture-stale",
                 "payload":{"type":"mine","sentence":"Die nächste Folge.","expression":"nächste","start":4,"end":11}}
+            # Timed Disney TextTrack (not DOM-only fragments): native control,
+            # no raw seek and a delayed pause acknowledgement.
+            page.evaluate("""()=>{const v=document.querySelector('#film');const t=v.addTextTrack('subtitles','German','de');t.mode='showing';
+              t.addCue(new VTTCue(.5,1.5,'Wir lernen'));t.addCue(new VTTCue(1.5,2.5,'Deutsch.'));
+              document.querySelector('#player').mediaPlayer.pause=()=>{calls.push(['pause']);setTimeout(()=>HTMLMediaElement.prototype.pause.call(v),60)};
+              v.currentTime=.9;}""")
+            page.wait_for_function("document.querySelector('.sm-line').textContent==='Wir lernen'")
+            page.get_by_role('combobox',name='Listening mode').press('End')
+            page.wait_for_function("document.activeElement.id==='subtitle-mine-bar'")
+            start=page.evaluate('calls.length')
+            page.keyboard.press('Space')
+            page.wait_for_function("document.querySelector('#film').paused&&document.querySelector('.sm-listening-state').textContent.startsWith('Paused after sentence')")
+            assert 2.5<=page.evaluate("document.querySelector('#film').currentTime")<2.9
+            assert page.locator('.sm-line').inner_text()=='Deutsch.'
+            assert page.evaluate('calls.slice('+str(start)+')')==[['play'],['pause']]
+            assert page.evaluate('rawCalls')==[] and page.evaluate('oldCalls')==[]
             assert not errors, errors
             print("PASS unpacked Chromium Disney+: localized watch route, stale blank video, live fragment, exact native handoff, MAIN player controls, replay disabled, optional CC, paused rendered updates, shadow-root ad and SPA navigation")
         finally:

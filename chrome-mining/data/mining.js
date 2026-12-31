@@ -17,6 +17,7 @@
   // Groups only contiguous actual captions. Preserve each displayed cue's position
   // in the joined source, including repeated identical words. A gap or missing
   // sentence-ending punctuation falls back to the actual cue.
+  const completeSentence=sentence=>/[.!?。！？…][\p{Pe}\p{Pf}"'”’]*$/u.test(sentence);
   function miningCues(pieces, lang) {
     const groups = [];
     let group = [], length = 0;
@@ -44,7 +45,7 @@
         const sentence=row.segment.trim();
         if(!sentence) continue;
         const start=row.index+row.segment.indexOf(sentence), end=start+sentence.length;
-        const complete=/[.!?。！？…][\p{Pe}\p{Pf}"'”’]*$/u.test(sentence);
+        const complete=completeSentence(sentence);
         while(cursor<positions.length && positions[cursor].end<=start) cursor++;
         for(let i=cursor;i<positions.length && positions[i].start<end;i++) {
           const p=positions[i], left=Math.max(start,p.start), right=Math.min(end,p.end);
@@ -111,5 +112,5 @@
   function words(text,lang) {
     return [...segmenter(lang,'word').segment(text)].map(x=>({text:x.segment,start:x.index,end:x.index+x.segment.length,word:!!x.isWordLike}));
   }
-  globalThis.SubtitleMine = {miningCues,displayedLine,selectedPayload,validPayload,words};
+  globalThis.SubtitleMine = {miningCues,displayedLine,selectedPayload,validPayload,words,completeSentence};
 })();

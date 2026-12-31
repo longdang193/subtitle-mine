@@ -158,6 +158,23 @@ with tempfile.TemporaryDirectory(prefix='subtitle-tagesschau-') as tmp:
             assert worker.evaluate('received.at(-1).message.payload.expression')=='Zweite'
             assert worker.evaluate('received.at(-1).message.watchUrl')==origin+'/multimedia/video'
             sidebar.get_by_role('button',name='Close transcript').click()
+            # TTML uses the shared timed pause plan. Chunk mode waits until
+            # both simultaneous speakers finish instead of stopping at 13s.
+            listen=page.get_by_role('combobox',name='Listening mode')
+            listen.press('End')
+            page.wait_for_function("document.activeElement.id==='subtitle-mine-bar'")
+            seek('third',2,'Das dritte Video')
+            page.keyboard.press('Space')
+            page.wait_for_function("document.querySelector('#third video').paused&&document.querySelector('.sm-listening-state').textContent.startsWith('Paused after sentence')")
+            assert 5<=page.evaluate("document.querySelector('#third video').currentTime")<5.35
+            assert line.inner_text()=='ist neu.'
+            listen.press('Home');listen.press('ArrowDown')
+            page.wait_for_function("document.activeElement.id==='subtitle-mine-bar'")
+            seek('third',10.7,'Erste Stimme.')
+            page.keyboard.press('Space')
+            page.wait_for_function("document.querySelector('#third video').paused&&document.querySelector('.sm-listening-state').textContent.startsWith('Paused after chunk')")
+            assert 14<=page.evaluate("document.querySelector('#third video').currentTime")<14.35
+            assert line.inner_text()=='Erste Stimme.'
             assert not errors,errors
             print('PASS Tagesschau: exact TTML handoff, two-player selection and pause/resume, timed navigation, scoped native preference, source race and player replacement')
         finally:context.close()

@@ -77,3 +77,5 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player vid
 @media(min-width:640px) and (max-height:400px){
   #subtitle-mine-bar.sm-stream-overlay.sm-tr-open,#subtitle-mine-transcript.sm-tr-overlay{top:8px;max-height:calc(100vh - 16px);overflow:auto}
 }
+#subtitle-mine-bar .sm-listening-state{color:#7edbd0}
+#subtitle-mine-bar .sm-listening-state:empty{display:none}
