@@ -142,6 +142,18 @@ internal enum class AiProvider(
         suggestedModels = listOf("deepseek-v4.1-flash", "kimi-k3.1-pro", "glm-5.3"),
         replacedModels = mapOf("deepseek-v4-flash" to "deepseek-v4.1-flash"),
     ),
+    DEEPSEEK(
+        key = "deepseek",
+        labelRes = R.string.ai_provider_deepseek,
+        noteRes = R.string.ai_provider_deepseek_note,
+        baseUrl = "https://api.deepseek.com",
+        defaultModel = "deepseek-flash",
+        keyPageUrl = "https://platform.deepseek.com/api_keys",
+        freeKeys = false,
+        getKeyStepRes = R.string.ai_setup_step_get_deepseek,
+        createKeyStepRes = R.string.ai_setup_step_create_generic,
+        suggestedModels = listOf("deepseek-flash", "deepseek-v4-pro"),
+    ),
     CUSTOM(
         key = "custom",
         labelRes = R.string.ai_provider_custom,
@@ -175,7 +187,7 @@ internal fun looksLikeAiKey(text: String): Boolean {
 /**
  * The service a pasted key belongs to, from its well-known start, so people who do not know what
  * an API is rarely have to pick one. Anthropic's keys start with `sk-ant-`, before the plainer
- * `sk-` checks. A plain `sk-` key could be OpenAI's or OpenCode's, so it
+ * `sk-` checks. A plain `sk-` key could be OpenAI's, DeepSeek's or OpenCode's, so it
  * keeps a service that uses such keys and otherwise means OpenAI. [CUSTOM] keeps every key.
  */
 internal fun aiProviderForKey(
@@ -196,4 +208,4 @@ internal fun aiProviderForKey(
     }
 }
 
-private val SK_KEY_PROVIDERS = setOf(AiProvider.OPENAI, AiProvider.OPENCODE_ZEN, AiProvider.OPENCODE_GO)
+private val SK_KEY_PROVIDERS = setOf(AiProvider.OPENAI, AiProvider.OPENCODE_ZEN, AiProvider.OPENCODE_GO, AiProvider.DEEPSEEK)

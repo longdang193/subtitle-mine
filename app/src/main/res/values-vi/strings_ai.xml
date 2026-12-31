@@ -275,4 +275,10 @@
     <string name="ai_report_wrong">Sai hoặc gây hiểu lầm</string>
     <string name="ai_report_other">Lý do khác</string>
     <string name="ai_report_no_email">Điện thoại chưa có ứng dụng email. Bạn có thể viết thư tới %1$s.</string>
+
+    <string name="ai_provider_deepseek_note">API DeepSeek trực tiếp, có phí</string>
+    <string name="ai_setup_step_get_deepseek">Lấy khóa, đăng nhập và nạp tiền trước khi sử dụng.</string>
+    <string name="ai_effort_off_note">Trả lời không suy nghĩ</string>
+    <string name="ai_effort_max">Tối đa</string>
+    <string name="ai_effort_max_note">Suy nghĩ lâu nhất; có thể tốn thêm thời gian và hạn mức</string>
 </resources>

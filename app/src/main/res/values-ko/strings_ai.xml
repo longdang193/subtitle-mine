@@ -275,4 +275,10 @@
     <string name="ai_report_wrong">틀리거나 오해의 소지가 있음</string>
     <string name="ai_report_other">기타</string>
     <string name="ai_report_no_email">이 휴대전화에 설정된 이메일 앱이 없습니다. %1$s(으)로 직접 보내 주세요.</string>
+
+    <string name="ai_provider_deepseek_note">유료 DeepSeek 직접 API</string>
+    <string name="ai_setup_step_get_deepseek">키를 발급받고 로그인한 후 사용 전에 잔액을 충전하세요.</string>
+    <string name="ai_effort_off_note">사고 없이 답변</string>
+    <string name="ai_effort_max">최대</string>
+    <string name="ai_effort_max_note">가장 오래 사고하며 시간과 사용량이 늘어날 수 있습니다</string>
 </resources>

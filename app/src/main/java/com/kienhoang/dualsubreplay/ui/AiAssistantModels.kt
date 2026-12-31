@@ -51,7 +51,10 @@ import com.kienhoang.dualsubreplay.assistant.AiModelCheck
 import com.kienhoang.dualsubreplay.assistant.AiModelInfo
 import com.kienhoang.dualsubreplay.assistant.AiModelList
 import com.kienhoang.dualsubreplay.assistant.AiPanelPage
+import com.kienhoang.dualsubreplay.assistant.AiProvider
 import com.kienhoang.dualsubreplay.assistant.AiThinking
+import com.kienhoang.dualsubreplay.assistant.aiAssistantThinkingLevels
+import com.kienhoang.dualsubreplay.assistant.effectiveAiThinking
 import com.kienhoang.dualsubreplay.ui.theme.IconButton
 import com.kienhoang.dualsubreplay.ui.theme.OutlinedButton
 import com.kienhoang.dualsubreplay.ui.theme.TextButton
@@ -82,7 +85,7 @@ internal fun AiComposerModelPickers(
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         AiModelMenu(aiState, controller, Modifier.weight(1f, fill = false))
-        AiThinkingMenu(aiState.settings.thinking, controller)
+        AiThinkingMenu(aiState.settings.provider, effectiveAiThinking(aiState.settings.provider, aiState.settings.thinking), controller)
     }
 }
 
@@ -138,6 +141,7 @@ private fun AiModelMenu(
 
 @Composable
 private fun AiThinkingMenu(
+    provider: AiProvider,
     thinking: AiThinking,
     controller: AiAssistantController,
 ) {
@@ -151,7 +155,7 @@ private fun AiThinkingMenu(
                 IconButtonDefaults.iconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     contentColor =
-                        if (thinking == AiThinking.AUTO) {
+                        if (thinking == AiThinking.AUTO || thinking == AiThinking.OFF) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.primary
@@ -166,7 +170,7 @@ private fun AiThinkingMenu(
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            AiThinking.entries.forEach { option ->
+            aiAssistantThinkingLevels(provider).forEach { option ->
                 DropdownMenuItem(
                     text = {
                         Column {

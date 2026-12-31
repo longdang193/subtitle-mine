@@ -103,7 +103,7 @@ internal class AiAnswerRun(
                 continue
             }
             if (reply.toolCalls.isEmpty() || tools.isEmpty()) break
-            messages += AiWireMessage(AiRole.ASSISTANT, reply.text, toolCalls = reply.toolCalls, rawContent = reply.rawContent)
+            messages += AiWireMessage(AiRole.ASSISTANT, reply.text, toolCalls = reply.toolCalls, rawContent = reply.rawContent, reasoningContent = reply.reasoningContent)
             val picturesBefore = screenshotTaken
             reply.toolCalls.forEach { call ->
                 val before = screenshotTaken

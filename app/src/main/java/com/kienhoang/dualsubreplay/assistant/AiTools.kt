@@ -53,6 +53,8 @@ internal data class AiReply(
     val paused: Boolean = false,
     /** Why the model stopped (`stop`, `length`, `content_filter`, etc.), when the service reports it. */
     val finishReason: String = "",
+    /** DeepSeek tool-call reasoning, retained only for this answer. */
+    val reasoningContent: String? = null,
 )
 
 /** The calls in a reply's `message.tool_calls`; calls without a name are skipped. */

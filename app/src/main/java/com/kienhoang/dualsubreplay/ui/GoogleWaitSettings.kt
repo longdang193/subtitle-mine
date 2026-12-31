@@ -134,11 +134,13 @@ internal val AiTranslationThinking.labelRes: Int
             AiTranslationThinking.OFF -> R.string.settings_ai_translation_thinking_off
             AiTranslationThinking.LOW -> R.string.ai_effort_low
             AiTranslationThinking.MEDIUM -> R.string.ai_effort_medium
+            AiTranslationThinking.HIGH -> R.string.ai_effort_high
+            AiTranslationThinking.MAX -> R.string.ai_effort_max
         }
 
 /**
  * Settings → Translation → AI thinking for translation (owner request 2026-11-02), shown with an AI
- * translator when the assistant's service lets the app choose (Gemini and OpenAI). Off is the default.
+ * translator when the assistant's service lets the app choose (Gemini, OpenAI and DeepSeek). Off is the default.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -159,7 +161,7 @@ internal fun AiTranslationThinkingSettings(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             levels.forEach { option ->
                 FilterChip(
-                    selected = thinking == option,
+                    selected = (thinking.takeIf { it in levels } ?: AiTranslationThinking.OFF) == option,
                     onClick = { onChange(option) },
                     label = { Text(stringResource(option.labelRes)) },
                     modifier = Modifier.testTag("ai_translation_thinking_${option.key}"),

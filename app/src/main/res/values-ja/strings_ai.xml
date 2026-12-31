@@ -275,4 +275,10 @@
     <string name="ai_report_wrong">誤りまたは誤解を招く</string>
     <string name="ai_report_other">その他</string>
     <string name="ai_report_no_email">このスマートフォンにはメールアプリが設定されていません。%1$s 宛てにご連絡ください。</string>
+
+    <string name="ai_provider_deepseek_note">有料の直接 DeepSeek API</string>
+    <string name="ai_setup_step_get_deepseek">キーを取得し、ログインして事前に残高を追加します。</string>
+    <string name="ai_effort_off_note">思考せずに回答</string>
+    <string name="ai_effort_max">最大</string>
+    <string name="ai_effort_max_note">最も長く思考し、時間と利用枠をより多く消費する場合があります</string>
 </resources>

@@ -275,4 +275,10 @@
     <string name="ai_report_wrong">错误或误导</string>
     <string name="ai_report_other">其他原因</string>
     <string name="ai_report_no_email">此手机未设置邮件应用。你可以发送邮件至 %1$s。</string>
+
+    <string name="ai_provider_deepseek_note">付费的 DeepSeek 直连 API</string>
+    <string name="ai_setup_step_get_deepseek">获取密钥，登录并在使用前充值。</string>
+    <string name="ai_effort_off_note">不思考直接回答</string>
+    <string name="ai_effort_max">最大</string>
+    <string name="ai_effort_max_note">思考时间最长，可能消耗更多时间和额度</string>
 </resources>

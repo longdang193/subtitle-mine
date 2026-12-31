@@ -275,4 +275,10 @@
     <string name="ai_report_wrong">Salah atau menyesatkan</string>
     <string name="ai_report_other">Alasan lain</string>
     <string name="ai_report_no_email">Belum ada aplikasi email di ponsel ini. Anda bisa menulis ke %1$s.</string>
+
+    <string name="ai_provider_deepseek_note">API DeepSeek langsung berbayar</string>
+    <string name="ai_setup_step_get_deepseek">Dapatkan kunci, masuk, lalu isi saldo sebelum digunakan.</string>
+    <string name="ai_effort_off_note">Menjawab tanpa berpikir</string>
+    <string name="ai_effort_max">Maksimum</string>
+    <string name="ai_effort_max_note">Berpikir paling lama; dapat memakai lebih banyak waktu dan kuota</string>
 </resources>

@@ -118,6 +118,24 @@ class AiSettingsTest {
     }
 
     @Test
+    fun deepSeekHasDirectModelsAndProviderSpecificThinking() {
+        val provider = AiProvider.DEEPSEEK
+        assertEquals("deepseek-flash", provider.defaultModel)
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), provider.suggestedModels)
+        assertEquals("https://api.deepseek.com/chat/completions", chatCompletionsUrl(provider.baseUrl).toString())
+        assertEquals(provider, aiProviderForKey("sk-test-0123456789abcdefgh", provider))
+        assertEquals(provider, storedAiProvider("deepseek"))
+        assertEquals(AiProvider.GEMINI, AiAssistantSettings().provider)
+        val levels = listOf(AiThinking.AUTO, AiThinking.OFF, AiThinking.LOW, AiThinking.HIGH, AiThinking.MAX)
+        assertEquals(levels, aiAssistantThinkingLevels(provider))
+        assertEquals(listOf(null, "none", "low", "high", "max"), levels.map {
+            aiAssistantEffort(AiAssistantSettings(provider = provider, thinking = it), withTools = true)
+        })
+        assertEquals(AiThinking.AUTO, effectiveAiThinking(AiProvider.GEMINI, AiThinking.MAX))
+        assertEquals(AiThinking.AUTO, effectiveAiThinking(provider, AiThinking.MEDIUM))
+    }
+
+    @Test
     fun newOpenAiKeysStartOnGpt6Luna() {
         assertEquals("gpt-6-luna", AiAssistantSettings().modelFor(AiProvider.OPENAI))
         assertEquals(listOf("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"), AiProvider.OPENAI.suggestedModels)

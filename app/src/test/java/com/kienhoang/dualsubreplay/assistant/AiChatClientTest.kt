@@ -17,6 +17,21 @@ import java.net.UnknownHostException
 
 class AiChatClientTest {
     @Test
+    fun deepSeekRetainsReasoningOnlyForToolCallContinuation() {
+        val body = """{"choices":[{"message":{"content":null,"reasoning_content":"tool plan","tool_calls":[{"id":"call1","function":{"name":"seek","arguments":"{}"}}]}}]}"""
+        val reply = parseAiReply(body, keepToolReasoning = true)
+        assertEquals("tool plan", reply.reasoningContent)
+        assertNull(parseAiReply(body).reasoningContent)
+        val request = JSONObject(chatRequestBody(
+            "deepseek-flash",
+            listOf(AiWireMessage(AiRole.ASSISTANT, reply.text, toolCalls = reply.toolCalls, reasoningContent = reply.reasoningContent)),
+            "low",
+        ))
+        assertEquals("low", request.getString("reasoning_effort"))
+        assertEquals("tool plan", request.getJSONArray("messages").getJSONObject(0).getString("reasoning_content"))
+    }
+
+    @Test
     fun theRequestCarriesTheModelAndMessagesOnly() {
         val body =
             JSONObject(

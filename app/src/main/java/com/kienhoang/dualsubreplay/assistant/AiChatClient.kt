@@ -100,6 +100,8 @@ internal data class AiWireMessage(
     val toolCallId: String? = null,
     /** Claude's answer exactly as it came ([AiReply.rawContent]); sent instead of the fields above. */
     val rawContent: String? = null,
+    /** DeepSeek requires this on assistant tool-call continuations. */
+    val reasoningContent: String? = null,
 )
 
 internal data class AiChatRequest(
@@ -198,6 +200,7 @@ private fun wireMessage(message: AiWireMessage): JSONObject =
             put("content", wireContent(message))
         }
         message.toolCallId?.let { put("tool_call_id", it) }
+        message.reasoningContent?.let { put("reasoning_content", it) }
     }
 
 /**
@@ -284,7 +287,10 @@ internal fun aiModelCanChat(
 }
 
 /** The first choice's text, actions and cited pages. Some services send content as a list of text parts. */
-internal fun parseAiReply(body: String): AiReply {
+internal fun parseAiReply(
+    body: String,
+    keepToolReasoning: Boolean = false,
+): AiReply {
     val root =
         try {
             JSONObject(body)
@@ -310,7 +316,14 @@ internal fun parseAiReply(body: String): AiReply {
     }
     val finish = choice?.optString("finish_reason").orEmpty()
     val finishReason = if (finish == "null") "" else finish
-    return AiReply(text, calls, model, sources = urlCitations(message), finishReason = finishReason)
+    return AiReply(
+        text,
+        calls,
+        model,
+        sources = urlCitations(message),
+        finishReason = finishReason,
+        reasoningContent = (message?.opt("reasoning_content") as? String).takeIf { keepToolReasoning && calls.isNotEmpty() },
+    )
 }
 
 /**
@@ -539,7 +552,7 @@ internal class AiHttpTransport(
                 request.webSearch,
             )
         }
-        return if (anthropic) parseAnthropicReply(reply) else parseAiReply(reply)
+        return if (anthropic) parseAnthropicReply(reply) else parseAiReply(reply, keepToolReasoning = request.baseUrl == AiProvider.DEEPSEEK.baseUrl)
     }
 
     /**
@@ -581,7 +594,7 @@ internal class AiHttpTransport(
             if (status !in 200..299) {
                 throw statusFailure(status, reply, request.apiKey, request.reasoningEffort != null, sentAttachments = false)
             }
-            (if (anthropic) parseAnthropicReply(reply) else parseAiReply(reply)).also { onText(it.text) }
+            (if (anthropic) parseAnthropicReply(reply) else parseAiReply(reply, keepToolReasoning = request.baseUrl == AiProvider.DEEPSEEK.baseUrl)).also { onText(it.text) }
         }
     }
 

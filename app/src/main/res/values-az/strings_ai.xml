@@ -274,4 +274,10 @@
     <string name="ai_report_wrong">Yanlış və ya çaşdırıcı</string>
     <string name="ai_report_other">Başqa səbəb</string>
     <string name="ai_report_no_email">Bu telefonda e-poçt tətbiqi qurulmayıb. %1$s ünvanına yaza bilərsiniz.</string>
+
+    <string name="ai_provider_deepseek_note">Ödənişli, birbaşa DeepSeek API</string>
+    <string name="ai_setup_step_get_deepseek">Açar əldə edin, daxil olun və əvvəlcə balans artırın.</string>
+    <string name="ai_effort_off_note">Düşünmədən cavab verir</string>
+    <string name="ai_effort_max">Maksimum</string>
+    <string name="ai_effort_max_note">Ən uzun düşünür; daha çox vaxt və kvota istifadə edə bilər</string>
 </resources>

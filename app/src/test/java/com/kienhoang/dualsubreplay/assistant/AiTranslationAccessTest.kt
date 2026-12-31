@@ -58,9 +58,14 @@ class AiTranslationAccessTest {
         assertNull(aiTranslationEffort(AiProvider.OPENROUTER, "openrouter/free", AiTranslationThinking.LOW))
     }
 
-    @Test fun onlyGeminiAndOpenAiOfferThinkingLevels() {
-        assertEquals(AiTranslationThinking.entries, aiTranslationThinkingLevels(AiProvider.GEMINI))
-        assertEquals(AiTranslationThinking.entries, aiTranslationThinkingLevels(AiProvider.OPENAI))
+    @Test fun onlySupportedServicesOfferThinkingLevels() {
+        val originalLevels = listOf(AiTranslationThinking.OFF, AiTranslationThinking.LOW, AiTranslationThinking.MEDIUM)
+        assertEquals(originalLevels, aiTranslationThinkingLevels(AiProvider.GEMINI))
+        assertEquals(originalLevels, aiTranslationThinkingLevels(AiProvider.OPENAI))
+        assertEquals(
+            listOf(AiTranslationThinking.OFF, AiTranslationThinking.LOW, AiTranslationThinking.HIGH, AiTranslationThinking.MAX),
+            aiTranslationThinkingLevels(AiProvider.DEEPSEEK),
+        )
         listOf(AiProvider.CLAUDE, AiProvider.OPENROUTER, AiProvider.OPENCODE_ZEN, AiProvider.OPENCODE_GO, AiProvider.CUSTOM)
             .forEach { assertEquals(it.key, emptyList<AiTranslationThinking>(), aiTranslationThinkingLevels(it)) }
     }
@@ -73,7 +78,8 @@ class AiTranslationAccessTest {
 
     @Test fun storedThinkingDefaultsToOff() {
         assertEquals(AiTranslationThinking.OFF, storedAiTranslationThinking(null))
-        assertEquals(AiTranslationThinking.OFF, storedAiTranslationThinking("high"))
+        assertEquals(AiTranslationThinking.HIGH, storedAiTranslationThinking("high"))
+        assertEquals(AiTranslationThinking.MAX, storedAiTranslationThinking("max"))
         assertEquals(AiTranslationThinking.MEDIUM, storedAiTranslationThinking("medium"))
     }
 
@@ -92,6 +98,31 @@ class AiTranslationAccessTest {
             model.ask("system", "user")
             assertEquals(listOf<String?>("medium"), efforts)
             assertEquals("gemini/gemini-pro-latest+thinking-medium", model.scope)
+        }
+
+    @Test fun deepSeekTranslationUsesItsOwnKeyAndExplicitEffort() =
+        runBlocking {
+            val store = AiKeyStore(MapStorage(), FakeCipher())
+            store.add(AiProvider.GEMINI, "AIzaOnlyKey0000000000000000000000000000")
+            val settings = AiAssistantSettings(provider = AiProvider.DEEPSEEK, thinking = AiThinking.MAX)
+            val requests = mutableListOf<AiChatRequest>()
+            val transport = AiChatTransport { request ->
+                requests += request
+                AiReply("ok")
+            }
+            assertNull(aiTranslationModel(settings, null, store, transport, AiKeyPacer(intervalMs = 0)))
+            val key = "sk-deepseek-test-key-000000000000000000000"
+            store.add(AiProvider.DEEPSEEK, key)
+            val levels = listOf(AiTranslationThinking.OFF, AiTranslationThinking.LOW, AiTranslationThinking.HIGH, AiTranslationThinking.MAX)
+            for (level in levels) {
+                val model = aiTranslationModel(settings, "deepseek-v4-pro", store, transport, AiKeyPacer(intervalMs = 0), level)!!
+                assertEquals("ok", model.ask("system", "translate"))
+            }
+            assertEquals(listOf("none", "low", "high", "max"), requests.map { it.reasoningEffort })
+            assertTrue(requests.all { it.baseUrl == "https://api.deepseek.com" && it.apiKey == key && it.model == "deepseek-v4-pro" })
+            assertEquals("none", aiTranslationEffort(AiProvider.DEEPSEEK, "deepseek-flash", AiTranslationThinking.MEDIUM))
+            assertEquals("none", aiTranslationEffort(AiProvider.OPENAI, "gpt-6-luna", AiTranslationThinking.MAX))
+            assertEquals("deepseek/deepseek-flash+thinking-max", aiTranslationScope(AiProvider.DEEPSEEK, "deepseek-flash", AiTranslationThinking.MAX))
         }
 
     @Test fun requestsTakeTurnsOverTheKeys() =

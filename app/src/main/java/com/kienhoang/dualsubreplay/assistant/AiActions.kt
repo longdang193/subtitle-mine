@@ -153,7 +153,7 @@ internal enum class AiSetting(
     REMEMBER_DRAGGED_POSITION("remember_dragged_position"),
 
     /** Settings → Translation → AI thinking for translation (2026-11-02): translates the video again, so it waits for a tap. */
-    AI_TRANSLATION_THINKING("ai_translation_thinking", listOf("off", "low", "medium"), asks = true),
+    AI_TRANSLATION_THINKING("ai_translation_thinking", listOf("off", "low", "medium", "high", "max"), asks = true),
     GOOGLE_WAIT("google_wait", listOf("auto", "2", "4", "8")),
     NATURAL_SUBTITLE_FLOW("natural_subtitle_flow", asks = true),
     HIDE_SOUND_DESCRIPTIONS("hide_sound_descriptions", asks = true),
@@ -917,9 +917,9 @@ internal fun aiSettingValues(setting: AiSetting): String =
         AiSetting.AI_TRANSLATION_THINKING ->
             choiceList(setting.choices) +
                 " (how long the AI thinks before it translates subtitles, when Translate subtitles with is an AI choice and " +
-                "the assistant's service is Gemini or OpenAI; off is the default and fastest; low and medium can help with " +
-                "slang, jokes and lines that depend on earlier ones but answer more slowly, use more of the free limit and " +
-                "translate the open video again; there is no high level because long windows would time out)"
+                "the assistant's service is Gemini or OpenAI (off, low, medium) or DeepSeek (off, low, high, max); " +
+                "off is the default and fastest; higher levels can improve difficult translations but take longer, use more quota " +
+                "and translate the open video again)"
         AiSetting.GOOGLE_WAIT ->
             choiceList(setting.choices) +
                 " (seconds a subtitle line waits for Google Translate before YouTube's or the device's translation shows; " +

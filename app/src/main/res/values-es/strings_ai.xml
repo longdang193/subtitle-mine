@@ -276,4 +276,10 @@
     <string name="ai_report_wrong">Incorrecta o engañosa</string>
     <string name="ai_report_other">Otro motivo</string>
     <string name="ai_report_no_email">No hay ninguna app de correo configurada en este teléfono. Puedes escribir a %1$s.</string>
+
+    <string name="ai_provider_deepseek_note">API directa de DeepSeek, de pago</string>
+    <string name="ai_setup_step_get_deepseek">Obtén una clave, inicia sesión y añade saldo antes de usarla.</string>
+    <string name="ai_effort_off_note">Responde sin pensar</string>
+    <string name="ai_effort_max">Máximo</string>
+    <string name="ai_effort_max_note">Piensa más tiempo; puede consumir más tiempo y cuota</string>
 </resources>

@@ -91,6 +91,8 @@ enum class AiTranslationThinking(
     OFF("off"),
     LOW("low"),
     MEDIUM("medium"),
+    HIGH("high"),
+    MAX("max"),
 }
 
 internal fun storedAiTranslationThinking(raw: String?): AiTranslationThinking =
@@ -98,15 +100,19 @@ internal fun storedAiTranslationThinking(raw: String?): AiTranslationThinking =
 
 /**
  * The thinking levels [provider] lets the app choose for translation; empty hides the setting. Only
- * Gemini and OpenAI both turn thinking off and take low and medium through `reasoning_effort`.
+ * Gemini and OpenAI take off, low and medium. DeepSeek also offers high and max through `reasoning_effort`.
  * Claude's effort is not thinking (no effort already means its full effort), and the other services
  * pick their own, so their models translate as they come.
  */
 internal fun aiTranslationThinkingLevels(provider: AiProvider): List<AiTranslationThinking> =
     when (provider) {
-        AiProvider.GEMINI, AiProvider.OPENAI -> AiTranslationThinking.entries
+        AiProvider.GEMINI, AiProvider.OPENAI -> listOf(AiTranslationThinking.OFF, AiTranslationThinking.LOW, AiTranslationThinking.MEDIUM)
+        AiProvider.DEEPSEEK -> listOf(AiTranslationThinking.OFF, AiTranslationThinking.LOW, AiTranslationThinking.HIGH, AiTranslationThinking.MAX)
         else -> emptyList()
     }
+
+internal fun effectiveAiTranslationThinking(provider: AiProvider, thinking: AiTranslationThinking): AiTranslationThinking =
+    if (thinking in aiTranslationThinkingLevels(provider)) thinking else AiTranslationThinking.OFF
 
 /**
  * The `reasoning_effort` a translation request carries. Off turns thinking off where the service
@@ -118,11 +124,11 @@ internal fun aiTranslationEffort(
     thinking: AiTranslationThinking = AiTranslationThinking.OFF,
 ): String? =
     when {
-        thinking !in aiTranslationThinkingLevels(provider) -> null
-        thinking != AiTranslationThinking.OFF -> thinking.key
+        aiTranslationThinkingLevels(provider).isEmpty() -> null
+        effectiveAiTranslationThinking(provider, thinking) != AiTranslationThinking.OFF -> thinking.key
         // This alias rejected "none" with INVALID_ARGUMENT even without the schema.
         provider == AiProvider.GEMINI && model.trim().lowercase(Locale.ROOT) == "gemini-flash-lite-latest" -> null
-        provider == AiProvider.GEMINI -> "none"
+        provider == AiProvider.GEMINI || provider == AiProvider.DEEPSEEK -> "none"
         else -> openAiNoThinkingEffort(model)
     }
 
@@ -505,7 +511,7 @@ private class KeyedAiTranslationModel(
                             throw error
                         }
                     }
-                    effort != null && error.kind in setOf(AiErrorKind.UNSUPPORTED_THINKING, AiErrorKind.BAD_REQUEST) -> {
+                    provider != AiProvider.DEEPSEEK && effort != null && error.kind in setOf(AiErrorKind.UNSUPPORTED_THINKING, AiErrorKind.BAD_REQUEST) -> {
                         formatLevel = startingFormat
                         effort = null
                         AiRefusedSettings.thinkingRefused(effortKey)

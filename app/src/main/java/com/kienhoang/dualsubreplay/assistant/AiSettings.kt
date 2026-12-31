@@ -65,7 +65,19 @@ internal enum class AiThinking(
     LOW("low", R.string.ai_effort_low, R.string.ai_effort_low_note, "low"),
     MEDIUM("medium", R.string.ai_effort_medium, R.string.ai_effort_medium_note, "medium"),
     HIGH("high", R.string.ai_effort_high, R.string.ai_effort_high_note, "high"),
+    OFF("off", R.string.settings_ai_translation_thinking_off, R.string.ai_effort_off_note, "none"),
+    MAX("max", R.string.ai_effort_max, R.string.ai_effort_max_note, "max"),
 }
+
+internal fun aiAssistantThinkingLevels(provider: AiProvider): List<AiThinking> =
+    if (provider == AiProvider.DEEPSEEK) {
+        listOf(AiThinking.AUTO, AiThinking.OFF, AiThinking.LOW, AiThinking.HIGH, AiThinking.MAX)
+    } else {
+        listOf(AiThinking.AUTO, AiThinking.LOW, AiThinking.MEDIUM, AiThinking.HIGH)
+    }
+
+internal fun effectiveAiThinking(provider: AiProvider, thinking: AiThinking): AiThinking =
+    if (thinking in aiAssistantThinkingLevels(provider)) thinking else AiThinking.AUTO
 
 /** The first GPT-5 models, which call no thinking "minimal"; later GPTs call it "none" and refuse "minimal". */
 private val FIRST_GPT5_MODEL = Regex("""gpt-5(-mini|-nano)?(-\d{4}-\d{2}-\d{2})?""")
@@ -81,7 +93,7 @@ internal fun aiAssistantEffort(
     settings: AiAssistantSettings,
     withTools: Boolean,
 ): String? {
-    val effort = settings.thinking.effort
+    val effort = effectiveAiThinking(settings.provider, settings.thinking).effort
     if (effort != null || !withTools || settings.provider != AiProvider.OPENAI) return effort
     return openAiNoThinkingEffort(settings.modelFor(AiProvider.OPENAI)).takeIf { it == "none" }
 }

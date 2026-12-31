@@ -931,8 +931,12 @@ internal class AiAssistantController(
         return try {
             request(settings, messages, AI_CHAT_TIMEOUT_MS, effort, tools, webSearch = webSearch)
         } catch (error: AiChatException) {
-            if (error.kind != AiErrorKind.UNSUPPORTED_THINKING || effort == settings.thinking.effort) throw error
-            request(settings, messages, AI_CHAT_TIMEOUT_MS, settings.thinking.effort, tools, webSearch = webSearch)
+            if (settings.provider == AiProvider.DEEPSEEK || error.kind != AiErrorKind.UNSUPPORTED_THINKING ||
+                effort == effectiveAiThinking(settings.provider, settings.thinking).effort
+            ) {
+                throw error
+            }
+            request(settings, messages, AI_CHAT_TIMEOUT_MS, effectiveAiThinking(settings.provider, settings.thinking).effort, tools, webSearch = webSearch)
         }
     }
 

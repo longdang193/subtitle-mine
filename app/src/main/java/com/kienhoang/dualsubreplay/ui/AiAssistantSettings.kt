@@ -67,11 +67,12 @@ import com.kienhoang.dualsubreplay.assistant.AiAssistantUiState
 import com.kienhoang.dualsubreplay.assistant.AiConnectionTest
 import com.kienhoang.dualsubreplay.assistant.AiProvider
 import com.kienhoang.dualsubreplay.assistant.AiSavedKey
-import com.kienhoang.dualsubreplay.assistant.AiThinking
 import com.kienhoang.dualsubreplay.assistant.ChatHistoryRetention
 import com.kienhoang.dualsubreplay.assistant.MAX_AI_KEYS_PER_SERVICE
+import com.kienhoang.dualsubreplay.assistant.aiAssistantThinkingLevels
 import com.kienhoang.dualsubreplay.assistant.aiCheckedSetup
 import com.kienhoang.dualsubreplay.assistant.chatCompletionsUrl
+import com.kienhoang.dualsubreplay.assistant.effectiveAiThinking
 import com.kienhoang.dualsubreplay.ui.theme.Button
 import com.kienhoang.dualsubreplay.ui.theme.FilterChip
 import com.kienhoang.dualsubreplay.ui.theme.IconButton
@@ -707,16 +708,16 @@ private fun AiModelSettings(
     if (provider == AiProvider.OPENROUTER) SettingsHint(stringResource(R.string.ai_settings_openrouter_note))
     SettingsSubheading(stringResource(R.string.ai_settings_thinking_title))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AiThinking.entries.forEach { thinking ->
+        aiAssistantThinkingLevels(provider).forEach { thinking ->
             FilterChip(
-                selected = settings.thinking == thinking,
+                selected = effectiveAiThinking(provider, settings.thinking) == thinking,
                 onClick = { controller.setThinking(thinking) },
                 label = { Text(stringResource(thinking.labelRes)) },
                 modifier = Modifier.testTag("ai_settings_thinking_${thinking.key}"),
             )
         }
     }
-    SettingsHint(stringResource(settings.thinking.noteRes))
+    SettingsHint(stringResource(effectiveAiThinking(provider, settings.thinking).noteRes))
 }
 
 /** Full access: off by default, with what it allows and what still waits for a tap. */
