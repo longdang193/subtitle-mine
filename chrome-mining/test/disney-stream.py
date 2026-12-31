@@ -24,7 +24,7 @@ fixture = """<!doctype html><meta charset=utf-8>
   ad-badge-overlay { display: block; }
 </style>
 <disney-web-player id="player">
-  <video id="stale" preload="none"></video>
+  <video id="stale" class="hive-video" muted src="/fixture.mp4"></video>
   <video class="hive-video" id="film" muted src="/fixture.mp4"></video>
 </disney-web-player>
 <!-- The native caption renderer is a sibling, not inside the player's video branch. -->
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             line = page.locator(".sm-line")
             page.wait_for_function("document.querySelector('.sm-line').textContent==='Das ist mein Haus.'")
             assert "Live caption fragment" in page.locator(".sm-title").inner_text()
-            assert page.evaluate("document.querySelector('#stale').readyState") == 0
+            page.wait_for_function("document.querySelector('#stale').readyState>=2")
             assert page.evaluate("document.querySelector('#player').classList.contains('sm-caption-player')")
             assert all(page.get_by_role("button", name=name).is_disabled() for name in
                        ("Previous subtitle", "Replay subtitle", "Next subtitle"))

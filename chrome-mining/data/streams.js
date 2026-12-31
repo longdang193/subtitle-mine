@@ -8,12 +8,18 @@
     disney:'timed-text-override-region, .hive-subtitle-renderer-wrapper',
     tagesschau:'.ardplayer-untertitel, .vjs-text-track-display, .jw-captions, .ttml-rendering-div, .bmpui-ui-subtitle-overlay'
   };
+  function isVisible(v){
+    const r=v.getBoundingClientRect(), style=getComputedStyle(v);
+    return r.width>0&&r.height>0&&style.visibility==='visible'&&
+      !v.closest('[hidden],[aria-hidden="true"]');
+  }
   function video(site,preferred=null){
     if(site==='youtube')return document.querySelector('#movie_player video');
     if(site==='netflix')return document.querySelector('.watch-video video')||[...document.querySelectorAll('video')].find(v=>v.readyState>0&&v.getBoundingClientRect().width>0)||null;
     if(site==='disney'){
-      const all=[...document.querySelectorAll('disney-web-player video')].filter(v=>v.readyState>0);
-      return all.find(v=>v.classList.contains('hive-video'))||all.find(v=>!v.paused)||all[0]||null;
+      const all=[...document.querySelectorAll('disney-web-player video')].filter(v=>v.readyState>0&&isVisible(v));
+      return all.find(v=>!v.paused&&!v.ended&&v.classList.contains('hive-video'))||all.find(v=>!v.paused&&!v.ended)||
+        (all.includes(preferred)?preferred:null)||all.find(v=>v.classList.contains('hive-video'))||all[0]||null;
     }
     const all=[...document.querySelectorAll('[data-v-type="MediaPlayer"] video,[data-v-type="MediaPlayerInlinePlay"] video')].filter(v=>v.readyState>0);
     const visible=all.filter(v=>v.getBoundingClientRect().width>0&&v.getBoundingClientRect().height>0);
@@ -38,8 +44,12 @@
   function captionRoots(site,p){
     if(!p||!selectors[site])return [];
     // Disney's caption renderer can be a sibling of the video branch.
-    const scope=site==='disney'||(site==='netflix'&&!p.querySelector(selectors[site]))?document:p;
-    return [...scope.querySelectorAll(selectors[site])];
+    const inside=[...p.querySelectorAll(selectors[site])];
+    if(inside.length||!['disney','netflix'].includes(site))return inside;
+    return [...document.querySelectorAll(selectors[site])].filter(root=>{
+      const owner=root.closest(site==='disney'?'disney-web-player':'.watch-video');
+      return !owner||owner===p;
+    });
   }
   function renderedCaption(site,p){
     const roots=captionRoots(site,p).filter(el=>el.getBoundingClientRect().width>0&&
@@ -69,11 +79,45 @@
     rows.sort((a,b)=>a.start-b.start);
     return rows;
   }
-  function command(action,seconds){
-    return !document.dispatchEvent(new CustomEvent('subtitle-mine:player-control',{detail:{action,seconds},cancelable:true}));
+  // Nonoverlapping tracks retain ordinary sentence reconstruction. When cues
+  // overlap, a sweep emits each set of simultaneous captions exactly once per
+  // time interval. No simultaneous speaker is silently erased.
+  function timeline(rows,lang){
+    const groups=[];let group=[],end=-Infinity,overlap=false;
+    for(const row of rows){
+      if(row.start>=end&&group.length){groups.push({group,overlap});group=[];end=-Infinity;overlap=false;}
+      if(group.length)overlap=true;
+      group.push(row);end=Math.max(end,row.end);
+    }
+    if(group.length)groups.push({group,overlap});
+    if(!groups.some(g=>g.overlap))return SubtitleMine.miningCues(rows,lang);
+    const out=[];let ordinary=[];
+    const flush=()=>{if(ordinary.length){out.push(...SubtitleMine.miningCues(ordinary,lang));ordinary=[]}};
+    for(const g of groups){
+      if(!g.overlap){ordinary.push(...g.group);continue}
+      flush();
+      const events=new Map();
+      for(const row of g.group)for(const [time,add] of [[row.start,true],[row.end,false]]){
+        if(!events.has(time))events.set(time,{add:[],remove:[]});
+        events.get(time)[add?'add':'remove'].push(row);
+      }
+      const times=[...events.keys()].sort((a,b)=>a-b),active=new Set();
+      for(let i=0;i<times.length-1;i++){
+        const start=times[i],event=events.get(start);
+        for(const row of event.remove)active.delete(row);
+        for(const row of event.add)active.add(row);
+        const text=[...active].map(row=>row.text).join(' ');
+        if(text&&text.length<=4000)out.push({start,end:times[i+1],text,sentence:text,offset:0});
+        else if(text)out.push({start,end:times[i+1],text:'',sentence:'',offset:0,nativeOnly:true});
+      }
+    }
+    flush();return out;
+  }
+  function command(action,seconds,v){
+    return !(v||document).dispatchEvent(new CustomEvent('subtitle-mine:player-control',{detail:{action,seconds},cancelable:true,bubbles:true}));
   }
   function playback(site,v,play){
-    if(site==='disney'&&command(play?'play':'pause'))return Promise.resolve();
+    if(site==='disney'&&command(play?'play':'pause',undefined,v))return Promise.resolve();
     if(play)return v.play();
     v.pause();return Promise.resolve();
   }
@@ -84,5 +128,5 @@
     if(site==='disney')return false;
     v.currentTime=time;return true;
   }
-  globalThis.SubtitleMineStreams={video,player,ad,captionRoots,renderedCaption,selectedTrack,trackRows,playback,seek,normalize};
+  globalThis.SubtitleMineStreams={video,player,ad,captionRoots,renderedCaption,selectedTrack,trackRows,timeline,playback,seek,normalize};
 })();
