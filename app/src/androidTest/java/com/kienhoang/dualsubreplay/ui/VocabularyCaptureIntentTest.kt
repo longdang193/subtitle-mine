@@ -64,6 +64,22 @@ class VocabularyCaptureIntentTest {
     }
 
     @Test
+    fun nonActivityContextUsesNewTaskWithoutResultOrTrustExtras() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        var received: Intent? = null
+        val wrapped = object : ContextWrapper(target) {
+            override fun startActivity(intent: Intent) {
+                received = intent
+            }
+        }
+        assertNull(mineHostActivity(wrapped))
+        assertTrue(sendToVocabularyCapture(wrapped, SubtitleMinePayload("Hallo Welt")))
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, received!!.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals("io.vocabularycapture", received!!.`package`)
+        assertEquals(setOf(Intent.EXTRA_TEXT), received!!.extras!!.keySet())
+    }
+
+    @Test
     fun missingReceiverDoesNotCrashOrOpenAnotherApp() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         var attempted = false

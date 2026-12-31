@@ -10,6 +10,7 @@ import java.io.DataInputStream
 import java.io.DataOutput
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -39,6 +40,9 @@ internal class SubtitleStore private constructor(
     private val offsets: LongArray,
 ) : Closeable {
     val size: Int get() = starts.size
+
+    @Volatile
+    private var closed = false
 
     fun windowIndices(timeMs: Long): IntRange {
         if (size == 0) return IntRange.EMPTY
@@ -83,9 +87,35 @@ internal class SubtitleStore private constructor(
         }
     }
 
+    /** Reuse the overlapping rows of the previous window of this immutable store. Read only new edges. */
+    suspend fun readWindow(
+        indices: IntRange,
+        previousIndices: IntRange,
+        previousRows: List<SubtitleSegment>,
+    ): List<SubtitleSegment> {
+        if (indices.isEmpty()) return emptyList()
+        require(indices.first >= 0 && indices.last < size)
+        currentCoroutineContext().ensureActive()
+        if (closed) throw IOException("Subtitle store is closed.")
+        val firstShared = maxOf(indices.first, previousIndices.first)
+        val lastShared = minOf(indices.last, previousIndices.last)
+        if (previousIndices.isEmpty() || firstShared > lastShared || previousRows.size != previousIndices.count()) {
+            return read(indices)
+        }
+        if (indices == previousIndices) return previousRows
+        return buildList(indices.count()) {
+            addAll(read(indices.first until firstShared))
+            addAll(previousRows.subList(firstShared - previousIndices.first, lastShared - previousIndices.first + 1))
+            addAll(read((lastShared + 1)..indices.last))
+        }
+    }
+
     /** Later reads fail with an IOException. */
     override fun close() {
-        synchronized(handle) { handle.close() }
+        synchronized(handle) {
+            closed = true
+            handle.close()
+        }
         file.delete()
     }
 
@@ -113,12 +143,20 @@ internal class SubtitleStore private constructor(
             var handle: RandomAccessFile? = null
             try {
                 val opened = RandomAccessFile(file, "rw").also { handle = it }
-                val starts = mutableListOf<Long>()
-                val offsets = mutableListOf<Long>()
+                var starts = LongArray(0)
+                var offsets = LongArray(0)
+                var count = 0
                 DataOutputStream(BufferedOutputStream(SharedFileOutput(opened))).use { output ->
                     writeBatches { batch ->
-                        require(starts.size + batch.size <= MAX_SEGMENTS) {
+                        require(batch.size <= MAX_SEGMENTS - count) {
                             "Caption track contains too many entries."
+                        }
+                        val required = count + batch.size
+                        if (required > starts.size) {
+                            // Grow primitive arrays in batches: no boxed Long object per timestamp or file offset.
+                            val capacity = maxOf(required, starts.size * 2, 256).coerceAtMost(MAX_SEGMENTS)
+                            starts = starts.copyOf(capacity)
+                            offsets = offsets.copyOf(capacity)
                         }
                         batch.forEach { sourceSegment ->
                             currentCoroutineContext().ensureActive()
@@ -127,8 +165,9 @@ internal class SubtitleStore private constructor(
                             // following cue. Keep the display order, but clamp only the lookup key
                             // so binary search remains valid instead of crashing with an unnamed
                             // IllegalArgumentException ("Failed requirement").
-                            starts += maxOf(segment.startMs, starts.lastOrNull() ?: Long.MIN_VALUE)
-                            offsets += output.size().toLong()
+                            starts[count] = maxOf(segment.startMs, if (count > 0) starts[count - 1] else Long.MIN_VALUE)
+                            offsets[count] = output.size().toLong()
+                            count++
                             output.writeSegment(segment)
                             check(output.size().toLong() <= MAX_STORE_BYTES) {
                                 "Caption storage limit exceeded."
@@ -136,7 +175,12 @@ internal class SubtitleStore private constructor(
                         }
                     }
                 }
-                return SubtitleStore(file, opened, starts.toLongArray(), offsets.toLongArray())
+                return SubtitleStore(
+                    file,
+                    opened,
+                    if (starts.size == count) starts else starts.copyOf(count),
+                    if (offsets.size == count) offsets else offsets.copyOf(count),
+                )
             } catch (error: Throwable) {
                 handle?.close()
                 file.delete()

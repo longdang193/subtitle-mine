@@ -30,7 +30,8 @@ private fun exactRange(
         start >= 0 &&
         start < end &&
         end <= text.length &&
-        text.substring(start, end) == expression &&
+        end - start == expression.length &&
+        text.regionMatches(start, expression, 0, expression.length) &&
         !Character.isLowSurrogate(text[start]) &&
         !Character.isHighSurrogate(text[end - 1])
 
@@ -107,8 +108,9 @@ internal fun sendToVocabularyCapture(
             @Suppress("DEPRECATION")
             host.startActivityForResult(intent, MINE_REQUEST_CODE)
         } else {
-            // Non-Activity callers keep the existing manual-review share path.
-            context.startActivity(intent)
+            // Non-Activity callers keep the manual-review share path. Android requires NEW_TASK
+            // when launching from an application context; never apply it to the result-based path.
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         true
     } catch (_: ActivityNotFoundException) {

@@ -139,11 +139,7 @@ internal suspend fun translatePlaybackWindow(
         }
         val nextIndices = store.windowIndices(request.timeMs)
         if (nextIndices != indices) {
-            val previous = rows.associateBy { it.id }
-            rows =
-                withContext(Dispatchers.IO) { store.read(nextIndices) }.map { row ->
-                    row.copy(translatedText = previous[row.id]?.translatedText ?: known?.invoke(row.id))
-                }
+            rows = store.windowRows(nextIndices, indices, rows, known)
             indices = nextIndices
             upgradedAt = null
         }
@@ -165,9 +161,10 @@ internal suspend fun translatePlaybackWindow(
         }
         // Keep the sole translator in flight, but follow new seeks from disk and cache.
         val displayed = rows
+        val displayedIndices = indices
         val watching =
             launch {
-                showSeeksWhileTranslating(store, requests, request, displayed, known, upgrades, onWindow)
+                showSeeksWhileTranslating(store, requests, request, displayedIndices, displayed, known, upgrades, onWindow)
             }
         rows =
             try {
@@ -197,33 +194,45 @@ internal suspend fun translatePlaybackWindow(
 
 private suspend fun SubtitleStore.windowRows(
     indices: IntRange,
+    previousIndices: IntRange,
     previous: List<SubtitleSegment>,
     known: ((Long) -> String?)?,
-): List<SubtitleSegment> {
-    val byId = previous.associateBy { it.id }
-    return withContext(Dispatchers.IO) { read(indices) }.map { row ->
-        byId[row.id]?.takeIf { it.translatedText != null } ?: row.copy(translatedText = known?.invoke(row.id))
+): List<SubtitleSegment> =
+    withContext(Dispatchers.IO) { readWindow(indices, previousIndices, previous) }.map { row ->
+        val translation = if (row.translatedText == null) known?.invoke(row.id) else null
+        if (translation == null) row else row.copy(translatedText = translation)
     }
-}
 
 /** Display only. Never start another translation, mutate the queue, or revive a superseded seek. */
 private suspend fun showSeeksWhileTranslating(
     store: SubtitleStore,
     requests: StateFlow<CaptionPlaybackRequest>,
     initial: CaptionPlaybackRequest,
+    previousIndices: IntRange,
     rows: List<SubtitleSegment>,
     known: ((Long) -> String?)?,
     upgrades: TranslationUpgrades?,
     onWindow: (List<SubtitleSegment>, Boolean) -> Unit,
 ) {
     var generation = initial.seekGeneration
+    var acceptedIndices = previousIndices
+    var acceptedRows = rows
+    // Keep already translated rows of the original in-flight window available when seeking back.
+    // Build the bounded lookup only when a seek needs fallback translation.
+    val initialById by lazy { rows.associateBy { it.id } }
     while (true) {
         val target = requests.first { it.enabled && it.seekGeneration != generation }
         generation = target.seekGeneration
-        val window = store.windowRows(store.windowIndices(target.timeMs), rows, known)
+        val targetIndices = store.windowIndices(target.timeMs)
+        val window = store.windowRows(targetIndices, acceptedIndices, acceptedRows) { id ->
+            initialById[id]?.translatedText ?: known?.invoke(id)
+        }
         val latest = requests.value
         if (!latest.enabled || latest.seekGeneration != generation) continue
         val visible = if (upgrades == null) window else withUpgrades(window, upgrades)
+        // Only a window accepted for display may seed the next seek; a superseded read must not.
+        acceptedIndices = targetIndices
+        acceptedRows = visible
         onWindow(visible, nextWindowTranslation(visible, latest) != null)
     }
 }

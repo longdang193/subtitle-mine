@@ -136,6 +136,53 @@ class SubtitleStoreTest {
             }
         }
 
+    @Test
+    fun slidingWindowsReuseOverlappingRowsAndTranslations() =
+        runBlocking {
+            val rows = List(400) { SubtitleSegment(it.toLong(), it * 1000L, (it + 1) * 1000L, "Row $it") }
+            withStore(rows) { store ->
+                val initial = store.read(100..227).map { it.copy(translatedText = "translated ${it.id}") }
+                val forward = store.readWindow(101..228, 100..227, initial)
+                check(forward.size == 128)
+                repeat(127) { check(forward[it] === initial[it + 1]) }
+                check(forward.last() == rows[228])
+                val backward = store.readWindow(99..226, 101..228, forward)
+                check(backward.take(2) == rows.subList(99, 101))
+                repeat(126) { check(backward[it + 2] === forward[it]) }
+                val narrowed = store.readWindow(100..105, 99..226, backward)
+                check(narrowed.size == 6 && narrowed[0] === backward[1])
+                check(store.readWindow(100..105, 100..105, narrowed) === narrowed)
+                check(store.readWindow(300..399, 100..105, narrowed) == rows.subList(300, 400))
+                check(store.readWindow(0..1, IntRange.EMPTY, emptyList()) == rows.take(2))
+                check(store.readWindow(IntRange.EMPTY, 100..105, narrowed).isEmpty())
+                check(store.readWindow(100..105, 100..105, emptyList()) == rows.subList(100, 106))
+                store.close()
+                check(runCatching { store.readWindow(100..105, 100..105, narrowed) }.exceptionOrNull() is IOException)
+            }
+        }
+
+    @Test
+    fun boundedPrimitiveIndexGrowsAcrossBatchesAndRetainsOverlappingCueOrder() =
+        runBlocking {
+            val directory = Files.createTempDirectory("subtitle-index-batches").toFile()
+            try {
+                val rows = List(1200) { SubtitleSegment(it.toLong(), (it - it % 3) * 1000L, it * 1000L + 900, "Row $it") }
+                SubtitleStore.create(directory) { append ->
+                    append(emptyList())
+                    rows.chunked(79).forEach { append(it) }
+                }.use { store ->
+                    check(store.size == rows.size)
+                    check(store.read(0..rows.lastIndex) == rows)
+                    check(store.read(store.windowIndices(900_000)).any { it.id == 900L })
+                }
+                val invalid = runCatching { SubtitleStore.create(directory, List(200_001) { rows.first() }) }
+                check(invalid.exceptionOrNull() is IllegalArgumentException)
+                check(directory.listFiles()!!.isEmpty())
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+
     private suspend fun withStore(
         rows: List<SubtitleSegment>,
         block: suspend (SubtitleStore) -> Unit,
