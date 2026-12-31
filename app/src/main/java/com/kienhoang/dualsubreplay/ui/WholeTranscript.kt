@@ -52,6 +52,9 @@ internal class WholeTranscript(
     val size: Int get() = store.size
 
     private val lock = Mutex()
+    // Visible Compose rows can request the same cold page concurrently. Only one reader per page
+    // (bounded stripes, so unrelated pages can still load together and there is no growing lock map).
+    private val pageLoads = Array(WHOLE_TRANSCRIPT_PAGES_KEPT) { Mutex() }
     private val pages =
         object : LinkedHashMap<Int, List<SubtitleSegment>>(WHOLE_TRANSCRIPT_PAGES_KEPT, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, List<SubtitleSegment>>?) =
@@ -66,7 +69,10 @@ internal class WholeTranscript(
     suspend fun row(index: Int): SubtitleSegment? {
         if (index !in 0 until size) return null
         val page = index / WHOLE_TRANSCRIPT_PAGE_ROWS
-        val rows = lock.withLock { pages[page] } ?: read(pageRange(page))?.also { lock.withLock { pages[page] = it } }
+        val rows =
+            lock.withLock { pages[page] } ?: pageLoads[page % pageLoads.size].withLock {
+                lock.withLock { pages[page] } ?: read(pageRange(page))?.also { lock.withLock { pages[page] = it } }
+            }
         return rows?.getOrNull(index - page * WHOLE_TRANSCRIPT_PAGE_ROWS)
     }
 

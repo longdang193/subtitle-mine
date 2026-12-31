@@ -3,10 +3,16 @@ package com.kienhoang.dualsubreplay.ui
 import com.kienhoang.dualsubreplay.data.SentenceSlice
 import com.kienhoang.dualsubreplay.data.SubtitleSegment
 import com.kienhoang.dualsubreplay.data.SubtitleStore
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +60,36 @@ class WholeTranscriptTest {
             // Scrolling back asks nothing again.
             whole.translateStarts(0..2)
             assertEquals(2, asked.size)
+        }
+
+    @Test
+    fun concurrentColdPageRequestsReuseTheSameDecodedRows() =
+        runBlocking {
+            val longRows = List(120) { SubtitleSegment(it.toLong(), it * 1_000L, it * 1_000L + 900, "Row $it ".repeat(200)) }
+            val store = SubtitleStore.create(folder.newFolder(), longRows)
+            store.use {
+                val whole = WholeTranscript(store, { it }, null)
+                val requests = List(24) { index ->
+                    async(start = CoroutineStart.UNDISPATCHED) { whole.row(if (index % 2 == 0) 10 else 60) }
+                }
+                val actual = withTimeout(5_000) { requests.awaitAll() }
+                assertEquals(longRows[10], actual[0])
+                assertEquals(longRows[60], actual[1])
+                actual.forEachIndexed { index, row -> assertSame(actual[index % 2], row) }
+            }
+        }
+
+    @Test
+    fun cancelledColdReaderDoesNotStrandOtherPageRequests() =
+        runBlocking {
+            val store = SubtitleStore.create(folder.newFolder(), rows)
+            store.use {
+                val whole = WholeTranscript(store, { it }, null)
+                val first = async(start = CoroutineStart.UNDISPATCHED) { whole.row(0) }
+                val second = async(start = CoroutineStart.UNDISPATCHED) { whole.row(1) }
+                first.cancelAndJoin()
+                assertEquals(rows[1], withTimeout(5_000) { second.await() })
+            }
         }
 
     @Test

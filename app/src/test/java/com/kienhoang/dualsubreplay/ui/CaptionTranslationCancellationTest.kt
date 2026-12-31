@@ -363,6 +363,36 @@ class CaptionTranslationCancellationTest {
             }
         }
 
+    @Test
+    fun rollingPlaybackWindowRetainsTranslatedRowsAndOnlyTranslatesNewEdge() =
+        runBlocking {
+            val cues = List(400) { SubtitleSegment(it.toLong(), it * 1000L, it * 1000L + 900, "Line $it") }
+            withStore(cues) { store ->
+                val requests = MutableStateFlow(CaptionPlaybackRequest(150_000, paused = false, enabled = true))
+                val shown = MutableStateFlow<List<SubtitleSegment>>(emptyList())
+                val translated = mutableListOf<String>()
+                val job = launch {
+                    translatePlaybackWindow(store, requests, { text ->
+                        translated += text
+                        "translation: $text"
+                    }) { window, _ -> shown.value = window }
+                }
+                try {
+                    val original = withTimeout(5_000) { shown.first { it.isNotEmpty() && it.all { row -> row.translatedText != null } } }
+                    val before = translated.size
+                    requests.value = requests.value.copy(timeMs = 151_000)
+                    val next = withTimeout(5_000) {
+                        shown.first { it.firstOrNull()?.id == original.first().id + 1 && it.all { row -> row.translatedText != null } }
+                    }
+                    check(next.size == original.size)
+                    repeat(next.lastIndex) { check(next[it] === original[it + 1]) }
+                    check(translated.drop(before) == listOf(next.last().originalText))
+                } finally {
+                    job.cancelAndJoin()
+                }
+            }
+        }
+
     private suspend fun withStore(
         segments: List<SubtitleSegment> = rows,
         block: suspend (SubtitleStore) -> Unit,
