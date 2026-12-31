@@ -200,14 +200,17 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             page.get_by_role('button',name='Mine gute',exact=True).wait_for()
             target=page.get_by_role('combobox',name='Translate to')
             choose(page.get_by_role('combobox',name='Translation',exact=True),'site')
+            # The stored target is Italian from the previous test. Wait for
+            # this initial asynchronous request before counting cache evictions.
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Una buona domanda.'")
             before=len(site_targets)
             for lang,text in [('en','A good question.'),('fr','Une bonne question.'),('it','Una buona domanda.'),('en','A good question.')]:
                 choose(target,lang)
                 page.wait_for_function("(text)=>document.querySelector('.sm-translation-text').textContent===text",arg=text)
-            assert [lang for lang in site_targets[before:] if lang in ('en','fr','it')]==['en','fr','it','en']
+            assert [lang for lang in site_targets[before:] if lang in ('en','fr','it')]==['en','fr','it','en'],site_targets[before:]
             seek(4.5)
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='A new answer.'")
-            assert [lang for lang in site_targets[before:] if lang in ('en','fr','it')]==['en','fr','it','en']
+            assert [lang for lang in site_targets[before:] if lang in ('en','fr','it')]==['en','fr','it','en'],site_targets[before:]
             # DOM-only streams have no reliable source metadata. Prompt for
             # an explicit fallback language rather than guessing from UI locale.
             page.goto('https://www.netflix.com/watch/123456')

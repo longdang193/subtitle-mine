@@ -15,7 +15,10 @@ body={'events':[
     {'tStartMs':500,'dDurationMs':1000,'segs':[{'utf8':'Wir lernen'}]},
     {'tStartMs':1500,'dDurationMs':2500,'segs':[{'utf8':'Deutsch.','tOffsetMs':0},{'utf8':' Noch einmal.','tOffsetMs':1000}]},
     {'tStartMs':4000,'dDurationMs':1500,'segs':[{'utf8':'Das ist gut.'}]},
-    {'tStartMs':6500,'dDurationMs':1000,'segs':[{'utf8':'Unfinished'}]}]}
+    {'tStartMs':6500,'dDurationMs':1000,'segs':[{'utf8':'Unfinished'}]},
+    {'tStartMs':10100,'dDurationMs':500,'segs':[{'utf8':'Hallo.'}]},
+    {'tStartMs':10600,'dDurationMs':1400,'segs':[{'utf8':'Guten Morgen.'}]},
+    {'tStartMs':12000,'dDurationMs':1000,'segs':[{'utf8':'Bis bald.'}]}]}
 with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(root/'build'/'chrome-mining',ext)
     (ext/'background.js').write_text("""globalThis.received=[];chrome.runtime.onMessage.addListener((message,sender,reply)=>{received.push(message);reply({status:'ok'})});""",encoding='utf-8')
@@ -80,12 +83,45 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
             seek(.9);mode.press('End');play()
             # Must continue across raw chunk at 1.5 and pause at the timed sentence cut 2.5.
             errors_at.append(paused_at(2.5,'Deutsch.'))
+            # Reported trap: click a transcript timestamp, then leave keyboard
+            # focus on that same row as Listening pauses. Space must resume,
+            # not activate the timestamp and rewind the same sentence.
+            page.get_by_role('button',name='Toggle transcript').click()
+            sidebar=page.locator('#subtitle-mine-transcript')
+            timestamp=sidebar.locator('.sm-tr-row').filter(has_text='Noch einmal.').locator('.sm-tr-time')
+            timestamp.click()
+            assert page.evaluate("document.activeElement.id==='subtitle-mine-bar'")
+            page.wait_for_function("!document.querySelector('video').paused&&!document.querySelector('video').seeking")
+            paused_at(4,'Noch einmal.')
+            timestamp.focus()
+            assert page.evaluate("document.activeElement.classList.contains('sm-tr-time')")
+            page.keyboard.press('Space')
+            paused_at(5.5,'Das ist gut.')
+            sidebar.get_by_role('button',name='Close transcript').click()
+            # Re-enter the standard sequence for remaining regression checks.
+            seek(1.8);play();paused_at(2.5,'Deutsch.')
             # Space also works when focus is on body rather than the mining panel.
             page.evaluate("document.activeElement.blur()")
             page.keyboard.press('Space');errors_at.append(paused_at(4,'Noch einmal.'))
             page.keyboard.press('Space');errors_at.append(paused_at(5.5,'Das ist gut.'))
             page.keyboard.press('Space');until(7.7)
             assert not page.evaluate("document.querySelector('video').paused")
+            # Two distinct cue starts share the displayed whole-second label,
+            # just like the reported 4:39 rows. Verify both are reachable.
+            seek(10.2);play();paused_at(10.6,'Hallo.')
+            page.get_by_role('button',name='Toggle transcript').click()
+            sidebar=page.locator('#subtitle-mine-transcript')
+            first=sidebar.locator('.sm-tr-row').filter(has_text='Hallo.').locator('.sm-tr-time')
+            second=sidebar.locator('.sm-tr-row').filter(has_text='Guten Morgen.').locator('.sm-tr-time')
+            assert first.inner_text()==second.inner_text()=='0:10'
+            second.click();paused_at(12,'Guten Morgen.')
+            second.focus();page.keyboard.press('Space');paused_at(13,'Bis bald.')
+            # Enter on a timestamp retains its deliberate seek semantics.
+            first.focus();page.keyboard.press('Enter');paused_at(10.6,'Hallo.')
+            # A focused replay control also must not trap Space after auto-pause.
+            page.get_by_role('button',name='Replay subtitle').focus()
+            page.keyboard.press('Space');paused_at(12,'Guten Morgen.')
+            sidebar.get_by_role('button',name='Close transcript').click()
             # Seek across a boundary while playing: don't pause at the skipped cue.
             seek(1);play();page.evaluate("document.querySelector('video').currentTime=4.5")
             errors_at.append(paused_at(5.5,'Das ist gut.'))

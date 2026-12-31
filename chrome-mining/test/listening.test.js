@@ -47,3 +47,16 @@ test('asynchronous native pause settles once, without retrying or holding foreve
   s.sample(ends,1,true,{resetClock:true});s.sample(ends,2,true);
   assert.equal(s.sample(ends,2.5,true).deadline,4);
 });
+
+test('consumed boundary survives a small backward media-clock correction but deliberate seek rearms it',()=>{
+  const s=create(),ends=[279.8,283.1];
+  assert.equal(s.sample(ends,279.7,true).deadline,279.8);
+  assert.equal(s.sample(ends,279.805,true).pause,279.8);
+  // The decoder reports a slightly earlier position on its pause event.
+  assert.equal(s.sample(ends,279.79,false).held,279.8);
+  assert.equal(s.sample(ends,279.79,true,{resume:true}).deadline,283.1);
+  assert.equal(s.sample(ends,279.805,true).pause,undefined);
+  // Explicit seek to the prior sentence, even within the same frame, can replay.
+  assert.equal(s.sample(ends,279.79,true,{resetClock:true}).deadline,279.8);
+  assert.equal(s.sample(ends,279.805,true).pause,279.8);
+});

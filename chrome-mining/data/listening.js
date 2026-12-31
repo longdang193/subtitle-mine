@@ -26,11 +26,16 @@
     return ends[lo];
   }
   function create(){
-    let ends=null,target,held=null,lastTime;
-    function reset(){ends=null;target=undefined;held=null;lastTime=undefined}
+    let ends=null,target,held=null,lastTime,consumed=null;
+    function reset(){ends=null;target=undefined;held=null;lastTime=undefined;consumed=null}
     function sample(list,time,playing,{resetClock=false,resume=false}={}){
       if(!list?.length||!Number.isFinite(time)){reset();return {}}
-      if(ends!==list||resetClock||time<lastTime){reset();ends=list}
+      // A paused media clock can settle a fraction of a frame behind the
+      // just-consumed boundary. A genuine seek still resets via resetClock;
+      // a small backward correction must not re-arm the same pause forever.
+      const smallCorrection=consumed!==null&&time>=consumed-.1&&
+        (lastTime-time<=.1||(held!==null&&time<=consumed+.1));
+      if(ends!==list||resetClock||(time<lastTime&&!smallCorrection)){reset();ends=list}
       if(resume){held=null;target=undefined}
       lastTime=time;
       if(!playing){target=undefined;return {held}}
@@ -42,9 +47,9 @@
         held=null;target=undefined;
       }
       if(target!==undefined&&time>=target){
-        held=target;target=undefined;return {pause:held,held};
+        held=target;consumed=target;target=undefined;return {pause:held,held};
       }
-      if(target===undefined)target=nextAfter(ends,time);
+      if(target===undefined)target=nextAfter(ends,Math.max(time,consumed??-Infinity));
       return {deadline:target};
     }
     return {sample,reset};
