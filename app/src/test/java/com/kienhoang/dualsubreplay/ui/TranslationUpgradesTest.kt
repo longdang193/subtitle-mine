@@ -56,6 +56,28 @@ class TranslationUpgradesTest {
         assertSame(upgraded, again)
     }
 
+    @Test fun partialAndRepeatedSentencesUpgradeTogetherWithoutChangingOtherRows() {
+        val first = googleRows[0]
+        val second = googleRows[1]
+        // A window can start mid-sentence and contain the same sentence again later.
+        val rows = listOf(second, googleRows[2], first.copy(id = 4), second.copy(id = 5), googleRows[3])
+        val upgraded = withUpgrades(rows) { ai[it] }
+        assertEquals("đang diễn ra cùng lúc.", upgraded[0].translatedText)
+        assertEquals("Thực tế là có hai chuyện khác nhau", upgraded[2].translatedText)
+        assertEquals("đang diễn ra cùng lúc.", upgraded[3].translatedText)
+        assertEquals("Chưa dịch.", upgraded[4].translatedText)
+        assertSame(rows[1], upgraded[1])
+        assertEquals(second.translatedText, rows[0].translatedText)
+    }
+
+    @Test fun denseWindowUpgradesAllRowsWithoutMutatingTheInput() {
+        val rows = List(128) { i -> SubtitleSegment(i.toLong(), i * 1000L, (i + 1) * 1000L, "Row $i") }
+        val upgraded = withUpgrades(rows) { "Translation of $it" }
+        assertEquals(rows.map { "Translation of ${it.originalText}" }, upgraded.map { it.translatedText })
+        assertEquals(List(128) { null }, rows.map { it.translatedText })
+        assertSame(upgraded, withUpgrades(upgraded) { "Translation of $it" })
+    }
+
     @Test fun nothingArrivedLeavesTheRows() {
         assertSame(googleRows, withUpgrades(googleRows) { null })
     }

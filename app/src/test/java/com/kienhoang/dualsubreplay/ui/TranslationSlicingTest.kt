@@ -17,6 +17,11 @@ class TranslationSlicingTest {
         assertEquals(rows, translationSlices(entries.getValue(sentence.text), sentence.text.length, listOf(10), prefixes))
     }
 
+    @Test fun shortTranslationsWithMoreCutsThanBreaksKeepAllText() {
+        assertEquals(listOf("one", "two", "", ""), translationSlices("one two", 40, listOf(10, 20, 30)))
+        assertEquals(listOf("一", "二", "", ""), translationSlices("一二", 40, listOf(10, 20, 30)))
+    }
+
     private val source = "The French Revolution temporarily stalled relocation efforts."
 
     @Test fun prefixTranslationPlacesTheRowBoundaryInTheWholeTranslation() {

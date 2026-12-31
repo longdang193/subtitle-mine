@@ -30,29 +30,31 @@ internal fun translationSlices(
         val remaining = cuts.size - index - 1
         // The prefix came out word for word as the start of the whole translation (the AI's rows): cut exactly there.
         val exact = exactBoundary(text, prefixTranslations?.getOrNull(index))
-        if (exact != null && exact > previous && weak.count { it > exact } >= remaining) {
+        if (exact != null && exact > previous && weak.size - firstBreakAfter(weak, exact) >= remaining) {
             boundaries += exact
             return@forEachIndexed
         }
         val ideal = idealBoundary(text, weak, sourceLength, cut, prefixTranslations?.getOrNull(index))
         // Prefer leaving one break for every later row, so later rows are not left empty.
-        val roomy = weak.filter { it > previous && weak.count { later -> later > it } >= remaining }
-        val open = roomy.ifEmpty { weak.filter { it > previous } }
+        val firstOpen = firstBreakAfter(weak, previous)
+        val lastRoomy = weak.lastIndex - remaining
+        val lastOpen = if (firstOpen <= lastRoomy) lastRoomy else weak.lastIndex
         val previousCut = if (index == 0) 0 else cuts[index - 1]
         val context =
             SliceBreakContext(
                 text = text,
-                weak = weak,
+                weakCount = weak.size,
+                firstOpen = firstOpen,
                 strong = strong,
                 hasSpaces = hasSpaces,
-                previous = previous,
                 ideal = ideal,
                 window = window,
                 remaining = remaining,
                 leftSourceShare = (cut - previousCut).coerceAtLeast(0).toFloat() / sourceLength,
                 rightSourceShare = (sourceLength - cut).coerceAtLeast(0).toFloat() / sourceLength,
             )
-        boundaries += open.minByOrNull { pos -> breakScore(context, pos) } ?: text.length
+        val best = (firstOpen..lastOpen).minByOrNull { i -> breakScore(context, weak[i], i) }
+        boundaries += best?.let(weak::get) ?: text.length
     }
     val starts = listOf(0) + boundaries
     val ends = boundaries + text.length
@@ -61,10 +63,10 @@ internal fun translationSlices(
 
 private data class SliceBreakContext(
     val text: String,
-    val weak: List<Int>,
+    val weakCount: Int,
+    val firstOpen: Int,
     val strong: Set<Int>,
     val hasSpaces: Boolean,
-    val previous: Int,
     val ideal: Int,
     val window: Int,
     val remaining: Int,
@@ -122,6 +124,7 @@ private fun prefixMatchesStart(
 private fun breakScore(
     ctx: SliceBreakContext,
     pos: Int,
+    index: Int,
 ): Int {
     val dist = kotlin.math.abs(pos - ctx.ideal)
     var score = dist
@@ -132,10 +135,10 @@ private fun breakScore(
     if (cleanWord(afterWord).lowercase() in CLAUSE_STARTERS && dist <= ctx.window) score -= CLAUSE_STARTER_BONUS
     if (splitsProperName(beforeWord, afterWord)) score += PROPER_NAME_SPLIT_PENALTY
     if (isDanglingPrefixWord(beforeWord)) score += DANGLING_WORD_PENALTY
-    val totalWords = ctx.weak.size + 1
+    val totalWords = ctx.weakCount + 1
     if (totalWords >= MIN_WORDS_FOR_ORPHAN_GUARD) {
-        val wordsLeft = ctx.weak.count { it in (ctx.previous + 1)..pos }
-        val wordsRight = ctx.weak.count { it > pos } + 1
+        val wordsLeft = index - ctx.firstOpen + 1
+        val wordsRight = ctx.weakCount - index
         if (ctx.remaining == 0 && wordsRight == 1 && ctx.rightSourceShare >= ORPHAN_SOURCE_SHARE) {
             score += ORPHAN_WORD_PENALTY
         }
@@ -227,6 +230,12 @@ private fun strongBreaks(text: String): List<Int> =
         .map { index -> skipSpaces(text, index + 1) }
         .filter { it in 1 until text.length }
         .distinct()
+
+/** [weakBreaks] is strictly increasing, so counts after a boundary are index differences. */
+private fun firstBreakAfter(breaks: List<Int>, position: Int): Int {
+    val index = breaks.binarySearch(position)
+    return if (index >= 0) index + 1 else -index - 1
+}
 
 /** Word starts; without spaces (Japanese, Chinese, Thai) any character edge is a break. */
 private fun weakBreaks(text: String): List<Int> {
