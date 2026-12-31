@@ -191,6 +191,7 @@
   }
   function refresh(reschedule=true){
     if(!panel)return;
+    if(!youtube&&video()!==playerVideo)schedule();
     if(!youtube&&reschedule?.type==='seeking'&&streamMode==='fragment'){
       ignoredFragment=cues[0]?.text||ignoredFragment;cues=[];active=-1;streamShown=false;selection=null;drag=null;draw();
     }
