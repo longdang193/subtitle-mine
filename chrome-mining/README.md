@@ -7,7 +7,7 @@ Build: `node chrome-mining/build.js`. Load the resulting `build/chrome-mining` f
 
 | Site | Captions and playback |
 | --- | --- |
-| YouTube | Original downloaded timedtext already received by its player; full available sentence, caption seek controls. |
+| YouTube | Original timedtext already received by its player; full available sentence. Seek/play/pause use YouTube’s player controller when available, with HTML video fallback. |
 | Netflix | A readable native TextTrack, or the rendered native caption fragment. Timed navigation uses Netflix’s own seek API only; fragment mode disables timeline controls. |
 | Disney+ | A readable native TextTrack, or the rendered native caption fragment. Uses the player’s pause/play controls; seeking is intentionally disabled because the media-element clock may differ from programme time. |
 | Tagesschau | The selected player's German EBU-TT-D XML declared in its page configuration, or available native text. No media retrieval. Timed navigation when a full track is available. |
