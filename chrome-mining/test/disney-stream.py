@@ -158,6 +158,18 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             page.wait_for_function("getComputedStyle(document.querySelector('#native')).opacity==='0'")
             page.evaluate("setCaption('Jetzt geht es weiter.')")
             page.wait_for_function("document.querySelector('.sm-line').textContent==='Jetzt geht es weiter.'")
+            # The transcript offers observed history only; never seek Disney's
+            # mismatched programme clock. Mining the prior caption pauses the selected player.
+            page.get_by_role('button',name='Toggle transcript',exact=True).click()
+            sidebar=page.locator('#subtitle-mine-transcript')
+            sidebar.wait_for()
+            assert 'Observed captions only' in sidebar.inner_text()
+            assert sidebar.locator('.sm-tr-row').count()>=3
+            assert sidebar.locator('.sm-tr-time:not([disabled])').count()==0
+            sidebar.get_by_role('button',name='Mine Haus from transcript',exact=True).click()
+            page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
+            assert worker.evaluate('received.at(-1).message.payload.expression')=='Haus'
+            assert page.evaluate('window.rawCalls')==[] and page.evaluate('window.oldCalls')==[]
             # An ad flag lives inside the badge's shadow root; no DOM mutation of
             # the main player. Old selection and keyboard routing must be cleared.
             n = worker.evaluate("received.length")
@@ -165,6 +177,8 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             page.evaluate("setAd(true)")
             page.wait_for_function("document.querySelector('.sm-line').textContent==='Captions resume after the ad.'")
             assert page.locator(".sm-word").count() == 0
+            sidebar.wait_for(state='hidden')
+            assert sidebar.locator('.sm-tr-row').count()==0
             assert page.get_by_role("button", name="Replay subtitle").is_disabled()
             page.wait_for_function("getComputedStyle(document.querySelector('#native')).opacity==='1'")
             page.keyboard.press("Space")
@@ -177,6 +191,8 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             assert worker.evaluate("received.length") == n
             page.evaluate("setCaption('Wieder da.')")
             page.wait_for_function("document.querySelector('.sm-line').textContent==='Wieder da.'")
+            sidebar.wait_for();assert sidebar.locator('.sm-tr-row').count()==1
+            sidebar.get_by_role('button',name='Close transcript').click()
             # Change to the browse route with the player and stale native caption
             # still attached, then open a fresh episode in the same document.
             page.evaluate("history.pushState({},'', '/es-419/browse/entity-old');document.body.append(document.createElement('aside'))")

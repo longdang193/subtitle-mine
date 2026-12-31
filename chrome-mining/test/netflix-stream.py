@@ -181,18 +181,32 @@ with tempfile.TemporaryDirectory(prefix="subtitle-netflix-") as tmp:
             assert page.evaluate("__seeks")==[3000]
             assert page.evaluate("__directSeeks")==[], "extension must never directly set Netflix currentTime"
             page.wait_for_function("!v.paused")
+            # Transcript timestamps use the exact same site-specific seek API.
+            page.evaluate("v.pause()")
+            page.get_by_role("button",name="Toggle transcript",exact=True).click()
+            sidebar=page.locator("#subtitle-mine-transcript");sidebar.wait_for()
+            sidebar.get_by_role("button",name="Seek to 0:07",exact=True).click()
+            page.wait_for_function("__seeks.length===2")
+            assert page.evaluate("__seeks")==[3000,7000]
+            assert page.evaluate("__directSeeks")==[]
+            sidebar.get_by_role("button",name="Close transcript").click()
             # If Netflix changes the player API, fail closed rather than fall
             # back to direct HTMLMediaElement.currentTime (which can hang it).
             page.evaluate("v.pause();window.netflix=null")
             replay.click()
             page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Seek using')")
-            assert page.evaluate("__seeks")==[3000] and page.evaluate("__directSeeks")==[]
+            assert page.evaluate("__seeks")==[3000,7000] and page.evaluate("__directSeeks")==[]
+            page.get_by_role("button",name="Toggle transcript",exact=True).click()
+            sidebar.wait_for()
+            assert "Wir lernen" in sidebar.inner_text()
             # The complete native TextTrack is just as stale as a rendered
             # caption if the watch route changes before the player is replaced.
             page.evaluate("history.pushState({},'', '/watch/81234569');document.body.appendChild(document.createElement('span'))")
             page.wait_for_function("document.querySelectorAll('.sm-word').length===0")
             page.wait_for_timeout(300)
             assert not page.locator(".sm-word").count()
+            sidebar.wait_for(state='hidden')
+            assert sidebar.locator('.sm-tr-row').count()==0
             # Reuse the same video element and its old native TextTrack after
             # loadedmetadata. No old track can be mined under the new URL.
             page.evaluate("v.src='/fixture.mp4?reload=1';v.load()")
@@ -200,8 +214,11 @@ with tempfile.TemporaryDirectory(prefix="subtitle-netflix-") as tmp:
             page.evaluate("fixtureSeek(3.2)")
             page.wait_for_timeout(300)
             assert not page.locator(".sm-word").count()
+            assert sidebar.locator('.sm-tr-row').count()==0
             page.evaluate("v.textTracks[0].mode='disabled';window.fresh=v.addTextTrack('subtitles','Deutsch','de');fresh.mode='showing';fresh.addCue(new VTTCue(1,8,'Neuer Titel.'));fresh.addCue(new VTTCue(3,5,'Zweite Stimme.'))")
             page.get_by_role("button",name="Mine Stimme",exact=True).wait_for()
+            sidebar.wait_for()
+            assert 'Neuer Titel.' in sidebar.inner_text() and 'Wir lernen' not in sidebar.inner_text()
             assert "Neuer Titel." in line.inner_text() and "Zweite Stimme." in line.inner_text()
             page.evaluate("fixtureSeek(6)")
             page.get_by_role("button",name="Mine Titel",exact=True).wait_for()
