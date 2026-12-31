@@ -1,0 +1,13 @@
+const fs=require('node:fs'),path=require('node:path');
+const src=__dirname, root=path.dirname(src), dest=path.join(root,'build','chrome-mining');
+fs.mkdirSync(dest,{recursive:true});
+for(const f of ['manifest.json','content.js','content.css','background.js','data/mining.js']){
+ const out=path.join(dest,f);fs.mkdirSync(path.dirname(out),{recursive:true});fs.copyFileSync(path.join(src,f),out);
+}
+for(const f of ['page/hook.js','data/captions.js','icons/icon16.png','icons/icon32.png','icons/icon48.png','icons/icon128.png']){
+ const out=path.join(dest,f);fs.mkdirSync(path.dirname(out),{recursive:true});fs.copyFileSync(path.join(root,'browser-extension',f),out);
+}
+fs.copyFileSync(path.join(root,'LICENSE'),path.join(dest,'LICENSE'));
+fs.copyFileSync(path.join(root,'THIRD_PARTY_NOTICES.md'),path.join(dest,'THIRD_PARTY_NOTICES.md'));
+fs.copyFileSync(path.join(src,'README.md'),path.join(dest,'README.md'));
+console.log(dest);

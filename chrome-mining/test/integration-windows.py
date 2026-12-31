@@ -1,0 +1,168 @@
+import argparse,json,struct,subprocess,time,winreg,ctypes,sys,tempfile,shutil,os
+from pathlib import Path
+import win32gui,win32process
+from playwright.sync_api import sync_playwright
+parser=argparse.ArgumentParser(description='Offline Chromium and native AHK integration test (Windows)')
+parser.add_argument('ai_tools_checkout', type=Path, help='Checkout containing the matching Chrome bridge')
+parser.add_argument('--ahk', type=Path, default=Path(r'C:/Program Files/AutoHotkey/v2/AutoHotkey64.exe'))
+args=parser.parse_args()
+# Keep all generated data isolated; never load the user's actual settings or export list.
+tmp=tempfile.TemporaryDirectory(prefix='subtitle-mine-test-')
+base=Path(tmp.name)
+ROOT=base/'ai-tools';ROOT.mkdir()
+for filename in ('AI-Tools.ahk','settings.ini.default'):
+ shutil.copyfile(args.ai_tools_checkout/filename,ROOT/filename)
+for folder in ('lib','res','chrome-bridge'):
+ shutil.copytree(args.ai_tools_checkout/folder,ROOT/folder)
+EXT=Path(__file__).resolve().parents[2]/'build'/'chrome-mining'
+# Redirect just the AHK application's registry key in the isolated copy. The
+# installed user's actual Chrome bridge registration is never touched.
+TESTREG=fr'Software\AI-Tools\SubtitleMineTest-{os.getpid()}'
+bridge_script=ROOT/'lib'/'VocabularyChromeBridge.ahk'
+bridge_text=bridge_script.read_text(encoding='utf-8-sig')
+original_key=r'HKCU\Software\Google\Chrome\NativeMessagingHosts\io.vocabularycapture.subtitle_mine'
+assert bridge_text.count(original_key)==1
+bridge_script.write_text(bridge_text.replace(original_key, 'HKCU\\'+TESTREG),encoding='utf-8')
+app_env={**os.environ,'LOCALAPPDATA':str(base/'managed-cache')}
+managed_root=Path(app_env['LOCALAPPDATA'])/'AI-Tools'/'SubtitleMineBridge'
+HOST=managed_root/'SubtitleMineBridge.exe'
+# Avoid matching the user's Start with Windows shortcut name.
+script=ROOT/'AI-Tools-fixture.ahk'
+(ROOT/'AI-Tools.ahk').rename(script)
+EXID='jmndlcenklhmlgfgdidiebglicgnaocj'
+ORIGIN=f'chrome-extension://{EXID}/'
+TITLE='AI Tools Vocabulary Capture Bridge v1'
+REG=r'Software\Chromium\NativeMessagingHosts\io.vocabularycapture.subtitle_mine'
+settings=ROOT/'settings.ini'
+manifest=managed_root/'host.json'
+video=base/'synthetic.mp4'
+subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=640x360:r=10','-t','24','-c:v','libx264','-pix_fmt','yuv420p',str(video)],check=True)
+def native(payload,origin=ORIGIN):
+ data=json.dumps(payload,ensure_ascii=False).encode()
+ p=subprocess.run([str(HOST),origin],input=struct.pack('<I',len(data))+data,capture_output=True,timeout=8,creationflags=subprocess.CREATE_NO_WINDOW)
+ assert not p.stderr,p.stderr
+ size=struct.unpack('<I',p.stdout[:4])[0]
+ assert size==len(p.stdout)-4
+ return json.loads(p.stdout[4:])['status']
+def find(title,cls=None):return win32gui.FindWindow(cls,title)
+def wait(fn,seconds=8):
+ end=time.monotonic()+seconds
+ while time.monotonic()<end:
+  result=fn()
+  if result:return result
+  time.sleep(.1)
+ raise AssertionError('timeout '+str(fn))
+u=ctypes.windll.user32
+def controls(pid):
+ out=[]
+ def parent(h,_):
+  if win32process.GetWindowThreadProcessId(h)[1]==pid and win32gui.IsWindowVisible(h):
+   def child(c,_):
+    if win32gui.GetClassName(c)=='Edit':
+     n=u.SendMessageW(c,0x000e,0,0);b=ctypes.create_unicode_buffer(n+1);u.SendMessageW(c,0x000d,n+1,b);out.append(b.value)
+   win32gui.EnumChildWindows(h,child,None)
+ win32gui.EnumWindows(parent,None)
+ return out
+S='Was ich auch interessant finde: Beim Haustausch lernt man ein Land ganz anders kennen.'
+P={'type':'mine','sentence':S,'expression':'Haustausch','start':S.index('Haustausch'),'end':S.index('Haustausch')+10}
+assert not find(TITLE,'AutoHotkeyGUI'), 'Existing live bridge present; do not touch'
+assert not settings.exists()
+try:
+ with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG): raise AssertionError('Existing registration; do not touch')
+except FileNotFoundError:pass
+settings.write_text('[settings]\ndefault_mode=mode_fixture\nconfirm_before_send=false\nmine_hotkey=^!+F12\nask_hotkey=^!+F8\nmenu_hotkey=^!+F11\ncancel_hotkey=^!+F10\n[mode_fixture]\nendpoint=http://127.0.0.1:1/v1/chat/completions\napi_key=test-only-key\nmodel=fixture\n[popup_menu]\n',encoding='utf-8')
+app=None
+errors=[]
+registered=[]
+def start_app():
+ return subprocess.Popen([str(args.ahk),'/ErrorStdOut',str(script)],cwd=ROOT,env=app_env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW)
+try:
+ # No opt-in registration means the normal entry point does not build a host.
+ app=start_app();time.sleep(1)
+ assert app.poll() is None and not find(TITLE,'AutoHotkeyGUI') and not managed_root.exists()
+ app.terminate();app.wait(timeout=5);app=None
+ # Simulate the already-enabled setting, then let AI Tools build/repair its
+ # own host on normal startup. No installer script or second AHK is involved.
+ for path in (TESTREG,REG):
+  try:
+   with winreg.OpenKey(winreg.HKEY_CURRENT_USER,path):raise AssertionError('Existing registration; do not touch: '+path)
+  except FileNotFoundError:pass
+  with winreg.CreateKey(winreg.HKEY_CURRENT_USER,path) as key:winreg.SetValueEx(key,None,0,winreg.REG_SZ,str(manifest))
+  registered.append(path)
+ app=start_app()
+ wait(lambda:find(TITLE,'AutoHotkeyGUI'))
+ assert HOST.is_file() and manifest.is_file() and (managed_root/'host.receipt.json').is_file()
+ assert native({**P,'expression':'changed'})=='invalid'
+ assert native(P,'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/')=='unauthorized'
+ built=HOST.stat().st_mtime_ns
+ fg=win32gui.GetForegroundWindow()
+ print('native status',native(P),flush=True)
+ assert S in controls(app.pid) and 'Haustausch' in controls(app.pid),controls(app.pid)
+ assert win32gui.GetForegroundWindow()==fg,'Native review stole focus'
+ print('PASS actual native host -> AHK, exact prefill, no focus steal',flush=True)
+ # Second, distinct request via the browser proves that it is not the previous native call.
+ body={'events':[{'tStartMs':0,'dDurationMs':2000,'segs':[{'utf8':'Was ich auch interessant finde:'}]},
+ {'tStartMs':2000,'dDurationMs':2000,'segs':[{'utf8':'Beim Haustausch lernt man ein Land'}]},
+ {'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'ganz anders kennen.'}]}]}
+ html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}#player{width:800px}video{width:800px;height:400px}#below{width:800px}</style><div id=player><div id=movie_player><video muted src="/fixture.mp4"></video><button class=ytp-subtitles-button aria-pressed=true>CC</button></div></div><div id=below></div>'''
+ with sync_playwright() as p:
+  profile=base/'chromium-profile'
+  context=p.chromium.launch_persistent_context(str(profile),channel='chromium',headless=True,args=['--disable-extensions-except='+str(EXT),'--load-extension='+str(EXT)],viewport={'width':1366,'height':768})
+  try:
+   page=context.pages[0]
+   worker=context.service_workers[0] if context.service_workers else context.wait_for_event('serviceworker',timeout=15000)
+   result={'id':worker.url.split('/')[2]}
+   print('extension',result,flush=True);assert result['id']==EXID
+   page.on('pageerror',lambda e: errors.append(str(e)))
+   def route(r):
+    url=r.request.url
+    if '/watch?' in url:r.fulfill(status=200,content_type='text/html',body=html)
+    elif '/fixture.mp4' in url:
+     data=video.read_bytes();req=r.request.headers.get('range','')
+     if req.startswith('bytes='):
+      a,b=req[6:].split('-');a=int(a or 0);b=min(int(b or len(data)-1),len(data)-1)
+      r.fulfill(status=206,content_type='video/mp4',headers={'Accept-Ranges':'bytes','Content-Range':f'bytes {a}-{b}/{len(data)}'},body=data[a:b+1])
+     else:r.fulfill(status=200,content_type='video/mp4',headers={'Accept-Ranges':'bytes'},body=data)
+    elif '/api/timedtext?' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(body))
+    else:r.fulfill(status=404,body='')
+   page.route('https://www.youtube.com/**',route)
+   page.goto('https://www.youtube.com/watch?v=fixture1')
+   page.wait_for_selector('#subtitle-mine-bar')
+   page.evaluate("fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3').then(r=>r.json())")
+   page.wait_for_function("document.querySelector('video').readyState>=2")
+   page.evaluate("document.querySelector('video').currentTime=2.5")
+   page.get_by_role('button',name='Mine lernt',exact=True).wait_for()
+   page.get_by_role('button',name='Mine lernt',exact=True).click()
+   page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')",timeout=12000)
+   assert S in controls(app.pid) and 'lernt' in controls(app.pid),controls(app.pid)
+   assert page.evaluate("document.querySelector('video').paused")
+   page.keyboard.press('Space');page.wait_for_function("!document.querySelector('video').paused")
+   page.keyboard.press('Space');page.wait_for_function("document.querySelector('video').paused")
+   page.evaluate("document.querySelector('video').currentTime=2.5")
+   page.get_by_role('button',name='Mine lernt',exact=True).wait_for()
+   a=page.get_by_role('button',name='Mine lernt',exact=True).bounding_box();b=page.get_by_role('button',name='Mine man',exact=True).bounding_box()
+   page.mouse.move(a['x']+1,a['y']+a['height']/2);page.mouse.down();page.mouse.move(b['x']+b['width']-1,b['y']+b['height']/2,steps=12);page.mouse.up()
+   page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
+   assert 'lernt man' in controls(app.pid),controls(app.pid)
+   # Programmatic clicks cannot initiate a handoff.
+   page.evaluate("document.querySelector('.sm-word').click()")
+   assert 'lernt man' in controls(app.pid)
+   # Space in an editable YouTube field must still insert a space.
+   page.evaluate("const input=document.createElement('input');input.id='fixture-input';document.body.append(input);input.focus()")
+   page.keyboard.type('a b');assert page.locator('#fixture-input').input_value()=='a b'
+   assert page.evaluate("document.querySelector('video').paused")
+   assert not errors,errors
+   print('PASS real Chromium unpacked extension, page caption hook, word + phrase handoff to actual AHK, Space pause/resume',flush=True)
+  finally:context.close()
+ # Reload the already-enabled application. The built helper should be reused.
+ app.terminate();app.wait(timeout=5);app=None
+ assert native(P)=='not_running'
+ app=start_app();wait(lambda:find(TITLE,'AutoHotkeyGUI'))
+ assert HOST.stat().st_mtime_ns==built, 'Unchanged helper recompiled'
+ assert native(P)=='ok'
+ print('PASS disabled startup, automatic managed build, unchanged reload reuse',flush=True)
+finally:
+ if app: app.terminate();app.wait(timeout=5)
+ for key in registered:winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key)
+ if settings.exists():settings.unlink()
+ if manifest.exists():manifest.unlink()
