@@ -7,6 +7,7 @@ import com.kienhoang.dualsubreplay.data.MAX_EXPLORE_VIDEOS_BYTES
 import com.kienhoang.dualsubreplay.data.ProblemArea
 import com.kienhoang.dualsubreplay.data.ProblemLog
 import com.kienhoang.dualsubreplay.data.parseExploreVideos
+import com.kienhoang.dualsubreplay.data.usesManagedRemoteConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +37,10 @@ internal object ExploreVideoList {
 
     suspend fun load(context: Context): List<ExploreVideo> {
         val app = context.applicationContext
+        // The fork receives the bundled catalog with manually published APKs; no extra refresh or cache state.
+        if (!usesManagedRemoteConfig(app.packageName)) {
+            return withContext(Dispatchers.IO) { read { app.assets.open(LIST_FILE).use { it.readBytes().decodeToString() } } }
+        }
         val videos =
             withContext(Dispatchers.IO) {
                 val saved = savedFile(app)

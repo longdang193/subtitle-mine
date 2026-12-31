@@ -14,12 +14,12 @@ import com.kienhoang.dualsubreplay.data.RemoteMessageState
 import com.kienhoang.dualsubreplay.data.RemoteSwitchState
 import com.kienhoang.dualsubreplay.data.RemoteSwitches
 import com.kienhoang.dualsubreplay.data.ResponseLimitExceededException
-import com.kienhoang.dualsubreplay.data.SUBTITLE_MINE_PACKAGE
 import com.kienhoang.dualsubreplay.data.SignedMessages
 import com.kienhoang.dualsubreplay.data.messagesPublicKey
 import com.kienhoang.dualsubreplay.data.parseRemoteSwitches
 import com.kienhoang.dualsubreplay.data.readUtf8WithLimit
 import com.kienhoang.dualsubreplay.data.usableRemoteSwitches
+import com.kienhoang.dualsubreplay.data.usesManagedRemoteConfig
 import com.kienhoang.dualsubreplay.data.verifiedMessages
 import com.kienhoang.dualsubreplay.translation.GoogleEndpoint
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +70,7 @@ internal object RemoteSwitchFetcher {
 
     fun onAppStarted(context: Context) {
         val app = context.applicationContext
-        if (app.packageName == SUBTITLE_MINE_PACKAGE || app.packageName.startsWith("$SUBTITLE_MINE_PACKAGE.")) return
+        if (!usesManagedRemoteConfig(app.packageName)) return
         val preferences = app.getSharedPreferences(REMOTE_SWITCH_PREFERENCES, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         apply(usableRemoteSwitches(preferences.getString(SAVED_JSON_KEY, null), preferences.getLong(SAVED_AT_KEY, 0), now))
