@@ -29,12 +29,12 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
         {'tStartMs':1000,'dDurationMs':5000,'segs':[{'utf8':'Hello.','tOffsetMs':0},{'utf8':' World!','tOffsetMs':4000}]},
         {'tStartMs':7000,'dDurationMs':1000,'segs':[{'utf8':'Next line.'}]}]}
     html="""<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}
-       video{width:600px;height:340px}#below{width:700px}</style>
-       <div id=player><div id=movie_player><video muted src='/fixture.mp4'></video></div></div><div id=below></div>
+       video{width:min(600px,100%);height:340px}#below{width:min(700px,100%)}</style>
+       <div id=player><div id=movie_player><video muted src='/fixture.mp4'></video><div class='ytp-caption-window-container' hidden>Native caption</div></div></div><div id=below></div>
        <script>window.ccClicks=0;window.addCC=(load=true,pressed=false)=>{
          const cc=document.createElement('button');cc.className='ytp-subtitles-button';
-         cc.textContent='CC';cc.setAttribute('aria-pressed',String(pressed));
-         cc.onclick=()=>{ccClicks++;const on=cc.getAttribute('aria-pressed')!=='true';cc.setAttribute('aria-pressed',String(on));
+         cc.textContent='CC';cc.setAttribute('aria-pressed',String(pressed));document.querySelector('.ytp-caption-window-container').hidden=!pressed;
+         cc.onclick=()=>{ccClicks++;const on=cc.getAttribute('aria-pressed')!=='true';cc.setAttribute('aria-pressed',String(on));document.querySelector('.ytp-caption-window-container').hidden=!on;
            if(load&&on)fetch('/api/timedtext?v='+new URLSearchParams(location.search).get('v')+'&lang=en&fmt=json3')};
          document.querySelector('#movie_player').append(cc)
        };</script>"""
@@ -75,6 +75,38 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             assert 5<=page.evaluate("document.querySelector('video').currentTime")<5.35
             page.evaluate("document.querySelector('video').pause()")
             seek(5.1,'World!')
+            # Default preserves the old layout. Toggle shows native captions
+            # immediately without touching the actual YouTube CC control.
+            setting=page.get_by_role('checkbox',name='Show native captions')
+            native=page.locator('.ytp-caption-window-container')
+            assert not setting.is_checked() and not native.is_visible()
+            page.set_viewport_size({'width':320,'height':768})
+            assert page.locator('#subtitle-mine-bar .sm-head').evaluate('(el)=>el.scrollWidth<=el.clientWidth')
+            page.set_viewport_size({'width':1000,'height':768})
+            setting.check()
+            native.wait_for(state='visible')
+            assert page.evaluate('ccClicks')==1 and line.inner_text()=='World!'
+            assert worker.evaluate("chrome.storage.local.get('showNativeYoutubeCaptions').then(x=>x.showNativeYoutubeCaptions)")
+            # A second tab uses the stored setting. Changes synchronize in
+            # place, including the first tab while its video stays paused.
+            other=context.new_page()
+            other.route('https://www.youtube.com/**',route)
+            other.goto('https://www.youtube.com/watch?v=other')
+            other_setting=other.get_by_role('checkbox',name='Show native captions')
+            other.wait_for_function("document.querySelector('.sm-native-caption input')?.checked")
+            other.evaluate("addCC()")
+            other.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')")
+            other.evaluate("document.querySelector('video').currentTime=5.1")
+            other.get_by_role('button',name='Mine World').wait_for()
+            other.locator('.ytp-caption-window-container').wait_for(state='visible')
+            other_setting.uncheck()
+            native.wait_for(state='hidden')
+            page.wait_for_function("!document.querySelector('.sm-native-caption input').checked")
+            assert page.evaluate('ccClicks')==1 and line.inner_text()=='World!'
+            setting.check()
+            native.wait_for(state='visible')
+            other.wait_for_function("document.querySelector('.sm-native-caption input').checked")
+            other.close()
             seek(6.5,'World!')
             assert page.locator('.sm-title').inner_text()=='Subtitle Mine · Previous subtitle'
             assert not page.locator('html').evaluate("(el)=>el.classList.contains('subtitle-mine-active')")
@@ -104,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             page.get_by_role('button',name='Mine World').wait_for()
             # A user CC change must not be re-enabled by retries or SPA navigation.
             page.get_by_role('button',name='CC',exact=True).click()
-            assert page.evaluate('ccClicks')==2
+            assert page.evaluate('ccClicks')==2 and not native.is_visible()
             page.evaluate("history.pushState({},'', '/watch?v=fixture2');document.dispatchEvent(new Event('yt-navigate-finish'))")
             page.wait_for_function("document.querySelector('.sm-line').textContent==='Waiting for YouTube captions.'")
             # Late old-video caption data must not be accepted.
@@ -115,10 +147,11 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             # A fresh watch page with no CC control stops retrying after its deadline.
             page.goto('https://www.youtube.com/watch?v=fixture3')
             page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_function("document.querySelector('.sm-native-caption input')?.checked")
             page.wait_for_function("document.querySelector('.sm-status').textContent.includes('No captions loaded')",timeout=12000)
             page.evaluate("addCC()")
             page.wait_for_timeout(600)
             assert page.evaluate('ccClicks')==0
             assert not errors,errors
-            print('PASS actual extension: late CC, timed split, held caption, exact word/phrase envelope, Space, reverse seek, paused ad, SPA and old-track invalidation, manual CC off')
+            print('PASS actual extension: late CC, timed split, held caption, exact word/phrase envelope, Space, reverse seek, paused ad, SPA and old-track invalidation, manual CC off, persistent native caption setting and cross-tab synchronization')
         finally:context.close()

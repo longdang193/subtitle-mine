@@ -7,6 +7,45 @@
   const video=()=>document.querySelector('#movie_player video');
   const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
   const announce=(message,error=false)=>{if(status){status.textContent=message;status.classList.toggle('sm-error',error)}};
+  // Extension-owned preference, shared across YouTube tabs without changing
+  // the player's actual CC switch. Default preserves the existing layout.
+  const nativeCaptionKey='showNativeYoutubeCaptions';
+  let nativeCaptionControl=null, showNativeCaptions=false, preferenceReady=false, preferenceSaving=false, preferenceRevision=0;
+  function applyNativeCaptionPreference(value){
+    showNativeCaptions=value===true;
+    document.documentElement?.classList.toggle('subtitle-mine-show-native',showNativeCaptions);
+    if(nativeCaptionControl){
+      nativeCaptionControl.checked=showNativeCaptions;
+      nativeCaptionControl.disabled=!preferenceReady||preferenceSaving;
+    }
+  }
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area!=='local'||!Object.hasOwn(changes,nativeCaptionKey))return;
+    preferenceRevision++;
+    applyNativeCaptionPreference(changes[nativeCaptionKey].newValue);
+  });
+  const initialRevision=preferenceRevision;
+  chrome.storage.local.get({[nativeCaptionKey]:false}).then(values=>{
+    preferenceReady=true;
+    applyNativeCaptionPreference(initialRevision===preferenceRevision?values[nativeCaptionKey]:showNativeCaptions);
+  }).catch(()=>{
+    if(nativeCaptionControl)nativeCaptionControl.title='Could not load caption preference. Reload the page.';
+  });
+  async function saveNativeCaptionPreference(event){
+    if(!event.isTrusted||!preferenceReady||preferenceSaving){
+      applyNativeCaptionPreference(showNativeCaptions);return;
+    }
+    const value=nativeCaptionControl.checked, revision=preferenceRevision;
+    preferenceSaving=true;nativeCaptionControl.disabled=true;
+    try{
+      await chrome.storage.local.set({[nativeCaptionKey]:value});
+      if(revision===preferenceRevision)applyNativeCaptionPreference(value);
+    }catch{
+      announce('Could not save caption preference. Retry.',true);
+    }finally{
+      preferenceSaving=false;applyNativeCaptionPreference(showNativeCaptions);
+    }
+  }
   const adShowing=()=>!!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
   function liveContext(){
     return playerVideo?.isConnected&&playerVideo===video()&&videoId===watchId()&&videoId&&!adShowing()&&!document.fullscreenElement;
@@ -131,7 +170,14 @@
     const navButton=(text,label,step)=>{const b=node('button','',text);b.type='button';b.title=label;b.setAttribute('aria-label',label);
       b.addEventListener('click',e=>{if(e.isTrusted){seek(step);panel.focus({preventScroll:true})}});return b};
     previous=navButton('‹','Previous subtitle',-1);replay=navButton('↻','Replay subtitle',0);next=navButton('›','Next subtitle',1);
-    nav.append(previous,replay,next);head.append(title,nav);
+    nativeCaptionControl=node('input');nativeCaptionControl.type='checkbox';
+    nativeCaptionControl.addEventListener('change',saveNativeCaptionPreference);
+    const captionSetting=node('label','sm-native-caption');
+    captionSetting.title='Show native YouTube captions as well as the mining panel';
+    captionSetting.append(nativeCaptionControl,node('span','','Show native captions'));
+    applyNativeCaptionPreference(showNativeCaptions);
+    const controls=node('div','sm-head-controls');
+    nav.append(previous,replay,next);controls.append(captionSetting,nav);head.append(title,controls);
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
     status=node('span','sm-status','Ready');status.setAttribute('role','status');
     const foot=node('div','sm-foot');foot.append(node('span','','Click a word or drag a phrase · Space: play/pause'),status);
