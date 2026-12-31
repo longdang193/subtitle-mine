@@ -1,10 +1,15 @@
 (() => {
   let videoId=null, playerVideo=null, panel=null, line=null, status=null, title=null, previous=null, replay=null, next=null;
   let cues=[], language='', active=-1, drag=null, busy=false, requestGeneration=0, ccAttempt=0, queued=false;
+  let sourceTrackKey='', streamRevision=0;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
+  const translation=SubtitleMineTranslationUI.create(()=>({
+    site,id:watchId(),sourceKey:youtube?sourceTrackKey:String(streamRevision),language,cue:cues[active],cues,active,validTrack,fragment:streamMode==='fragment',
+    video:playerVideo,valid:!!panel&&!panel.hidden&&!!liveContext()
+  }));
   const watchId=()=>SubtitleMineSites.watchId(location.href);
   const video=()=>streams.video(site,playerVideo);
   let streamMode='none', streamShown=false, ignoredFragment='', streamTrack=null, streamTrackLength=-1, streamTrackFirst=null, streamTrackLast=null;
@@ -24,12 +29,14 @@
   let captionObserver=null, observedCaptionRoots=[], observedTextTrack=null;
   let tagSourceKey=null, tagAbort=null, tagRows=null, tagMetadata=null, tagSource=null, streamObserver=null, streamError=false, badgeObserver=null, observedBadge=null;
   function resetStream(){
+    streamRevision++;
     tagAbort?.abort();tagAbort=null;tagSourceKey=null;tagRows=null;tagMetadata=null;tagSource=null;
     observedTextTrack?.removeEventListener('cuechange',schedule);observedTextTrack=null;
     streamMode='none';streamShown=false;ignoredFragment='';streamTrack=null;streamTrackLength=-1;
     streamTrackFirst=null;streamTrackLast=null;streamError=false;
   }
   function replaceStreamCues(raw,lang,mode){
+    if(mode!==streamMode||lang!==language)streamRevision++;
     cues=mode==='fragment'?raw:streams.timeline(raw,lang);
     language=lang;streamMode=mode;active=-1;drag=null;selection=null;
     draw();
@@ -47,6 +54,7 @@
       if(metadata!==tagMetadata){tagMetadata=metadata;tagSource=SubtitleMineTagesschau.sourceFor(playerVideo)}
       const source=tagSource;
       if((source?.key??null)!==tagSourceKey){
+        streamRevision++;
         tagAbort?.abort();tagAbort=null;tagSourceKey=source?.key??null;tagRows=null;streamError=false;
         if(streamMode==='tagesschau'||streamMode==='fragment'){
           ignoredFragment=streams.renderedCaption(site,observedPlayer);
@@ -76,6 +84,7 @@
     if(list?.length){
       const size=list.length,first=list[0],last=list[size-1];
       if(streamMode!=='track'||nativeTrack!==streamTrack||size!==streamTrackLength||first!==streamTrackFirst||last!==streamTrackLast){
+        if(streamTrack!==nativeTrack)streamRevision++;
         streamTrack=nativeTrack;streamTrackLength=size;streamTrackFirst=first;streamTrackLast=last;
         const rows=streams.trackRows(nativeTrack);
         if(rows.length)replaceStreamCues(rows,nativeTrack.language||'','track');
@@ -214,6 +223,7 @@
     previous.disabled=cannotSeek;next.disabled=cannotSeek;replay.disabled=cannotSeek;
     if(unavailable||playerVideo.paused||streamMode==='fragment')cancelBoundary();
     else if(reschedule!==false)scheduleBoundary(index,playing,time);
+    translation.update();
   }
   function changeVideo(id){
     if(id===videoId)return;
@@ -222,9 +232,9 @@
       retiredCaption=streamMode==='fragment'?cues[0]?.text||'':'';
       retiredLoad=false;
     }
-    cancelBoundary();resetStream();ignoredFragment=retiredCaption;videoId=id;cues=[];trackText=null;active=-1;language='';drag=null;selection=null;ccAttempt=0;ccDeadline=0;busy=false;requestGeneration++;
+    cancelBoundary();resetStream();ignoredFragment=retiredCaption;videoId=id;cues=[];trackText=null;sourceTrackKey='';active=-1;language='';drag=null;selection=null;ccAttempt=0;ccDeadline=0;busy=false;requestGeneration++;
     document.documentElement.classList.remove('subtitle-mine-active');
-    if(panel){draw();announce('Click a word or drag a phrase')}
+    if(panel){draw();announce('Click a word or drag a phrase');translation.update()}
     if(captionTimer){clearTimeout(captionTimer);captionTimer=null}
   }
   function tryCC(){
@@ -291,11 +301,12 @@
     captionSetting.append(nativeCaptionControl,node('span','','Show native captions'));
     applyNativeCaptionPreference(showNativeCaptions);
     const controls=node('div','sm-head-controls');
-    nav.append(previous,replay,next);controls.append(captionSetting,nav);head.append(title,controls);
+    const translationElements=translation.build();
+    nav.append(previous,replay,next);controls.append(captionSetting,translationElements.controls,nav);head.append(title,controls);
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
     status=node('span','sm-status','Ready');status.setAttribute('role','status');
     const foot=node('div','sm-foot');foot.append(node('span','','Click a word or drag a phrase · Space: play/pause'),status);
-    panel.append(head,line,foot);draw();
+    panel.append(head,line,translationElements.row,foot);draw();
     line.addEventListener('pointerdown',e=>{
       const w=e.target.closest('.sm-word');if(!e.isTrusted||!w||e.button!==0||busy||!liveContext()||active<0||displayedCaption()!==active)return;
       streams.playback(site,playerVideo,false);e.preventDefault();drag={from:+w.dataset.from,to:+w.dataset.to,lastFrom:+w.dataset.from,lastTo:+w.dataset.to,id:e.pointerId};
@@ -375,7 +386,7 @@
         }
       }
     }
-    if(!id||!current){if(panel)panel.hidden=true;document.documentElement.classList.remove('subtitle-mine-active');return}
+    if(!id||!current){if(panel)panel.hidden=true;document.documentElement.classList.remove('subtitle-mine-active');translation.update();return}
     if(!panel)build();
     if(youtube){
       const below=document.querySelector('ytd-watch-flexy #below')||document.querySelector('#below');
@@ -398,10 +409,11 @@
     const d=e.data,id=watchId();if(!youtube||e.source!==window||e.origin!==location.origin||!id||d?.dualsub!=='track'||d.videoId!==id||
        typeof d.text!=='string'||d.text.length>8*1024*1024||typeof d.lang!=='string'||d.lang.length>40)return;
     changeVideo(id);
-    if(d.text===trackText&&language===d.lang)return;
+    const newKey=typeof d.trackKey==='string'&&d.trackKey.length<=600?d.trackKey:'';
+    if(d.text===trackText&&language===d.lang&&sourceTrackKey===newKey)return;
     try{
       const parsed=SubtitleMine.miningCues(DualSub.parseCaptions(d.text),d.lang);if(!parsed.length)return;
-      trackText=d.text;cues=parsed;language=d.lang;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
+      trackText=d.text;sourceTrackKey=newKey;cues=parsed;language=d.lang;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
       if(captionTimer){clearTimeout(captionTimer);captionTimer=null}
       announce('Click a word or drag a phrase');if(panel)refresh();schedule();
     }catch{}
