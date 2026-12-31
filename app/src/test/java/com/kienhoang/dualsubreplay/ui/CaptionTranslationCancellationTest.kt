@@ -393,6 +393,55 @@ class CaptionTranslationCancellationTest {
             }
         }
 
+    @Test
+    fun consecutiveSeeksDuringOneTranslationReuseLatestAcceptedWindow() =
+        runBlocking {
+            val cues = List(750) { SubtitleSegment(it.toLong(), it * 1000L, it * 1000L + 900, "Line $it") }
+            withStore(cues) { store ->
+                val requests = MutableStateFlow(CaptionPlaybackRequest(0, paused = false, enabled = true))
+                val started = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                val firstSeek = CompletableDeferred<List<SubtitleSegment>>()
+                val secondSeek = CompletableDeferred<List<SubtitleSegment>>()
+                val returned = CompletableDeferred<List<SubtitleSegment>>()
+                var calls = 0
+                val job = launch {
+                    translatePlaybackWindow(store, requests, { text ->
+                        if (++calls == 2) {
+                            started.complete(Unit)
+                            release.await()
+                        }
+                        "translation: $text"
+                    }) { window, _ ->
+                        when (requests.value.seekGeneration) {
+                            1L -> firstSeek.complete(window)
+                            2L -> secondSeek.complete(window)
+                            3L -> returned.complete(window)
+                        }
+                    }
+                }
+                try {
+                    withTimeout(5_000) {
+                        started.await()
+                        requests.value = requests.value.copy(timeMs = 500_000, seekGeneration = 1)
+                        val first = firstSeek.await()
+                        requests.value = requests.value.copy(timeMs = 501_000, seekGeneration = 2)
+                        val second = secondSeek.await()
+                        check(first.size == 121 && second.size == 121)
+                        check(second.first().id == first.first().id + 1)
+                        val reused = second.dropLast(1).zip(first.drop(1)).count { (new, old) -> new === old }
+                        check(reused == 120) { "Reused $reused of 120 overlapping rows" }
+                        // Returning to the original window must still show its already translated rows.
+                        requests.value = requests.value.copy(timeMs = 0, seekGeneration = 3)
+                        check(returned.await().first().translatedText == "translation: Line 0")
+                        check(calls == 2) // No parallel translation started by the watcher.
+                    }
+                } finally {
+                    job.cancelAndJoin()
+                }
+            }
+        }
+
     private suspend fun withStore(
         segments: List<SubtitleSegment> = rows,
         block: suspend (SubtitleStore) -> Unit,

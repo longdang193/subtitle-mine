@@ -215,13 +215,24 @@ private suspend fun showSeeksWhileTranslating(
     onWindow: (List<SubtitleSegment>, Boolean) -> Unit,
 ) {
     var generation = initial.seekGeneration
+    var acceptedIndices = previousIndices
+    var acceptedRows = rows
+    // Keep already translated rows of the original in-flight window available when seeking back.
+    // Build the bounded lookup only when a seek needs fallback translation.
+    val initialById by lazy { rows.associateBy { it.id } }
     while (true) {
         val target = requests.first { it.enabled && it.seekGeneration != generation }
         generation = target.seekGeneration
-        val window = store.windowRows(store.windowIndices(target.timeMs), previousIndices, rows, known)
+        val targetIndices = store.windowIndices(target.timeMs)
+        val window = store.windowRows(targetIndices, acceptedIndices, acceptedRows) { id ->
+            initialById[id]?.translatedText ?: known?.invoke(id)
+        }
         val latest = requests.value
         if (!latest.enabled || latest.seekGeneration != generation) continue
         val visible = if (upgrades == null) window else withUpgrades(window, upgrades)
+        // Only a window accepted for display may seed the next seek; a superseded read must not.
+        acceptedIndices = targetIndices
+        acceptedRows = visible
         onWindow(visible, nextWindowTranslation(visible, latest) != null)
     }
 }
