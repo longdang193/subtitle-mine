@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kienhoang.dualsubreplay.R
+import com.kienhoang.dualsubreplay.data.IS_PLAY_BUILD
 import com.kienhoang.dualsubreplay.data.LocalVideo
 import com.kienhoang.dualsubreplay.data.LocalVideoStore
 import com.kienhoang.dualsubreplay.data.localVideoId
@@ -75,9 +76,9 @@ private val recentListIo = Dispatchers.IO.limitedParallelism(1)
 private val recentListWrites = CoroutineScope(SupervisorJob() + recentListIo)
 
 /**
- * Explore (GitHub build, owner pick 2026-12-19): videos saved on the phone with dual subtitles, from
- * their subtitle file or written by Gemini from their sound on a tap. Opening a file asks no
- * permission: the system file picker gives the app that one file.
+ * Explore: YouTube videos by level and topic, and in the GitHub build ([filesAndWeb], owner pick 2026-12-19) videos
+ * saved on the phone with dual subtitles, from their subtitle file or written by Gemini from their sound on a tap.
+ * Opening a file asks no permission: the system file picker gives the app that one file.
  */
 @Composable
 internal fun ExplorePage(
@@ -91,6 +92,7 @@ internal fun ExplorePage(
     onOpenVideo: (String) -> Unit = {},
     onTab: (Long) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    filesAndWeb: Boolean = !IS_PLAY_BUILD,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -157,6 +159,7 @@ internal fun ExplorePage(
                                 }
                             },
                             onOpenSettings = onOpenSettings,
+                            filesAndWeb = filesAndWeb,
                             onClose = close,
                         )
                     } else {
@@ -194,28 +197,37 @@ private fun ExploreHome(
     onPlay: (LocalVideo) -> Unit,
     onRemove: (LocalVideo) -> Unit,
     onOpenSettings: () -> Unit,
+    filesAndWeb: Boolean,
     onClose: () -> Unit,
 ) {
     ExploreHomeTabs(
         sourcePreference = state.sourcePreference,
         targetLanguage = state.targetLanguage,
         onOpenVideo = onOpenVideo,
-        header = { ExploreHomeHeader(onOpenSettings, onClose) },
-        files = { ExploreFilesAndWeb(recent, state.browserTabs.tabs, onTab, onOpenLink, onOpenFile, onOpenWebBrowser, onPlay, onRemove) },
+        // The gear opens Settings at the Explore group, which only files and web sites need.
+        header = { ExploreHomeHeader(onOpenSettings.takeIf { filesAndWeb }, onClose) },
+        files =
+            if (filesAndWeb) {
+                { ExploreFilesAndWeb(recent, state.browserTabs.tabs, onTab, onOpenLink, onOpenFile, onOpenWebBrowser, onPlay, onRemove) }
+            } else {
+                null
+            },
     )
 }
 
 @Composable
 private fun ExploreHomeHeader(
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.explore_title), style = MaterialTheme.typography.headlineSmall)
         ExploreBetaLabel(Modifier.padding(start = 8.dp).weight(1f))
         // Opens Settings at the Explore group (suggested 2026-12-20; easy to drop if the owner prefers no gear here).
-        IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("explore_settings")) {
-            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.navigation_settings))
+        if (onOpenSettings != null) {
+            IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("explore_settings")) {
+                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.navigation_settings))
+            }
         }
         CloseIconButton(onClose)
     }
@@ -291,7 +303,18 @@ private fun ExploreFilesAndWeb(
             }
             items(tabs.reversed()) { tab ->
                 TextButton(onClick = { onTab(tab.id) }) {
-                    Icon(if (tab.webBrowser) Icons.Default.Public else Icons.Default.OndemandVideo, null)
+                    val webIcon = if (tab.webBrowser) rememberWebTabIcon(tab.url) else null
+                    if (webIcon != null) {
+                        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            WebTabLogo(
+                                icon = webIcon,
+                                size = 22.dp,
+                                modifier = Modifier.testTag("explore_continue_tab_logo_${tab.id}"),
+                            )
+                        }
+                    } else {
+                        Icon(if (tab.webBrowser) Icons.Default.Public else Icons.Default.OndemandVideo, null)
+                    }
                     Text(
                         tab.title.ifBlank { tab.url.substringBefore('?') },
                         Modifier.padding(start = 10.dp),

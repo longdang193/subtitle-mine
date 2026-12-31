@@ -74,18 +74,21 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
 
 ## Explore (videos on the phone)
 
-- **Explore sits in the side menu between Practice and Progress, in the GitHub build only** (owner pick 2026-12-19,
+- **Explore sits in the side menu between Practice and Progress** (owner pick 2026-12-19,
   "Start fresh PR" after the PR 484 review). It opens a full-screen page: an "Open local video or audio" card that uses
   Android's file picker (an audio file shows a music note where the picture would be), a "Browse the web" card that opens Explore's own web browser tab, and a Recent files list that remembers
-  where each file stopped. Keep it in the GitHub build until
-  the owner decides on Play.
+  where each file stopped.
+- **The Play build's Explore has the YouTube videos only** (owner, 2026-12-31: "update the Play store version to have
+  features we discussed like Explore"; [spec](../specs/2026-12-31-explore-shelves-in-play-build.md)): no tabs, no gear,
+  no files, no websites, no mods. Phone videos may come in a later Play update; the website browser and mods stay in
+  the GitHub build, and `tools/check_play_bundle.py` refuses a Play bundle that carries them.
 - **Explore is marked beta** (owner, 2026-12-19: "add the small “(beta)“ label to it next to "Explore""). A small
   "(beta)" follows the word Explore in the side menu and on the page's title, so people know it may still change.
 - **Explore has its own group in Settings** (owner, 2026-12-20: "i want the Explore in Setting become the whole new
   setting category, not just in "Video", because later we will have more setting for features in Explore"). The
   Explore group sits between Video and App, carries the same small "(beta)" after its heading, and holds one row per
   Explore feature: Floating window (PiP) and PiP subtitles today. New Explore settings go in this group as their own
-  rows, never under Video. Like Explore itself it is GitHub build only and is left out of the TV layout. The gear on
+  rows, never under Video. The group is GitHub build only and is left out of the TV layout. The gear on
   the Explore page opens Settings at this group.
 - **PiP never covers YouTube.** Automatic PiP is for Explore phone videos only. Don't force YouTube to keep playing in
   a floating window or add background-audio tricks for it (YouTube terms and Play policy).
@@ -128,9 +131,9 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
   YouTube videos and Files & web, and reopens on the one left open. A label is only shown when we can explain it: the
   level is the one the video's makers give, on their own scale and never converted; for English without one it is
   measured from the words said. Pace is always measured from the captions. YouTube's picture is shown whole with
-  nothing drawn over it, and a tap opens the app's normal YouTube page, never a second player. GitHub build only until
-  the owner decides on Play. Videos are added with a PR to `remote-config/explore/`
-  ([how](../../remote-config/README.md#explores-videos)). Code: `ui/ExploreVideoShelves.kt` (github and play),
+  nothing drawn over it, and a tap opens the app's normal YouTube page, never a second player. Both
+  builds have the shelves; the Play build shows them without the tabs. Videos are added with a PR to `remote-config/explore/`
+  ([how](../../remote-config/README.md#explores-videos)). Code: `ui/ExploreVideoShelves.kt`,
   `data/ExploreVideos.kt`, `update/ExploreVideoList.kt`; tests `ExploreVideosTest`, `ExploreVideoShelvesUiTest`.
 - **Explore's filters are level buttons and one row of menus** (owner, 2026-12-27: "Build the filters";
   [spec](../specs/2026-12-27-explore-video-filters.md)). Levels are buttons, never an A1 to C1 slider: each language
@@ -143,6 +146,17 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
   language to watch they can find it easily just by text it instead of wipe to find"). The buttons scroll beside it, so it
   never has to be swiped to. It opens the app's normal language picker with only the languages that have videos, A to Z;
   the picked language's button scrolls into view.
+  The search has the language buttons' own shape, height and outline, with its icon in the theme colour, and its edge
+  lines up with the videos below. The buttons fade out before it instead of being cut (owner ask 2026-12-31).
+- **Explore web tabs show the website's logo in their thumbnail slot** (owner pick 2026-12-30,
+  [spec](../specs/2026-12-30-explore-web-tab-logos.md)): centered inside the `64 × 36 dp` tab pill in the side menu and
+  beside open web tabs in **Explore → Files & web → Continue**, never stretched or cropped, falling back to the globe
+  icon when a site has no icon. Logos come directly from WebView (`onReceivedIcon`, never a third-party favicon API,
+  and never `onPageStarted`'s bitmap, which can be the previous site's),
+  use a subtle contrast backing only for transparent dark logos on dark themes or transparent light logos on light
+  themes, release their RAM cache in the background (`BackgroundMemory`), and keep disk copies in `noBackupFilesDir`
+  only for currently open web tabs. Code: `ui/WebTabIcons.kt`; tests `WebTabIconsTest`, `YouTubeTabsUiTest`,
+  `ExploreUiTest`, `WebTabIconsWebViewTest`.
 
 ## AI assistant panel
 
@@ -153,6 +167,8 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
 - **Short suggestions under the last answer** (owner ask 2026-12-18): "Explain it more simply", "Give me an example"
   and, with a video line on screen, "Explain the current line". One tap sends (except "Explain the current line",
   which opens the line card); hidden while an answer is on its way.
+  After a greeting or a thank you ("hi", "xin chào") they don't fit, so the empty chat's suggestions show there instead
+  (owner ask 2026-12-24, `assistant/AiGreeting.kt`).
 - **Layout is design A, "tidy chat box"** (owner pick 2026-12-18): the header shows a small sparkle, the whole title,
   new chat, one ⋮ menu (chat history, AI settings, memory) and close; keep the title from being cut. +, the model,
   thinking and Send all sit inside one rounded chat box under the question, not in a bar of their own.
@@ -191,9 +207,15 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
 
 - Keep the linked 180×180 app logo centered below the project heading, with badges above the heading. Place the community invitation after the app screenshots.
 
-- **The download button is the Deep Ocean badge with a green Android robot** (owner pick "B1", 2026-12-16):
-  `docs/images/download-for-android.svg`, shown at 300×72, two lines "FREE DOWNLOAD FOR / Android". Keep "Free" on
-  it and keep its link to `releases/latest/download/DualSub-Replay.apk`.
+- **Two download buttons, Google Play first** (owner ask 2026-12-31, when the app went live there): Google's official
+  badge `docs/images/google-play-badge.svg` at 243×72, then our own `docs/images/download-for-android.svg` at 300×72 in
+  the Deep Ocean badge style (owner pick "B1", 2026-12-16). The GitHub one keeps the green Android robot, "Free" and its
+  link to `releases/latest/download/DualSub-Replay.apk`.
+- **Google's badge, on the README and the website, is used exactly as Google gives it** (owner accepted its terms
+  2026-12-31): one file per language in `site/images/google-play/`, never recolored, redrawn, cropped, animated or
+  hotlinked. At least 28px high, a quarter of its height clear on every side, and never shorter than the GitHub button
+  beside it. The page's footer says "Google Play and the Google Play logo are trademarks of Google LLC." A new website
+  language needs its badge from Google's Partner Marketing Hub; downloading there is the owner's step.
 
 ## Subtitles
 
@@ -219,6 +241,14 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
   captions, same-language YouTube captions hide while captions the learner picked in another language on YouTube stay
   visible. They stay until the panel has lines (loading, or a failed load), and closing the panel brings them back;
   live subtitles and study modes that hide the lines still hide them all. No setting for it. Code: `pageCaptions` in `ui/CaptionVisibility.kt`.
+  In fullscreen without the subtitle box and without the panel beside the video, they show
+  (2026-12-30, [spec](../specs/2026-12-30-fullscreen-captions-and-corner-camera.md)).
+- **Fullscreen with the subtitle box off keeps the panel beside the video** (owner pick 2026-12-30: "Yes, add it",
+  [spec](../specs/2026-12-30-side-panel-in-fullscreen.md)): the same panel, divider and width as in landscape, no
+  setting of its own. Its X gives the video the whole screen and leaves the dimmed bubble. Held upright, with
+  **Landscape split view** off, or on a TV, fullscreen stays the video alone. Code: `ui/FullscreenSidePanel.kt`.
+- **The top bar's two buttons stay on one line** (2026-12-30, same spec): a camera hole over one corner moves both
+  down by the same amount. Code: `topBarRoom` and `TopBarCorners` in `ui/CornerCutout.kt`.
 - **Reading guides (Furigana / Pinyin) sit above Japanese kanji and Chinese hanzi** (owner pick 2026-12-28,
   [spec](../specs/2026-12-28-better-dual-subtitles.md)): off by default (owner, 2026-12-29:
   "Off by default"); on, they show in original subtitle lines (kanji-only okurigana alignment via Kuromoji for Japanese; tone-marked pinyin via bundled HanLP data for Chinese; zero extra
@@ -292,7 +322,7 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
 - **Full animations on phones too** (owner, 2026-12-18): phones keep the WebGL ocean, GSAP and every effect. Don't
   turn effects off or skip scripts on small screens to save weight; "reduce motion" is the only switch.
 - **Phones get a download bar** (owner picked it, 2026-12-18): on screens up to 760 px wide, a small bar with the app
-  icon and "Download the APK" slides up once the hero has scrolled away, and hides again near the final call to
+  icon and the Google Play button slides up once the hero has scrolled away, and hides again near the final call to
   action and the footer. It must never cover the try-it demo or the hero. On screens up to 430 px it shows only the
   icon and a wider button, never a cut-off name.
 - **On phones the top bar hides while scrolling down** (owner ask 2026-12-18): on screens up to 760 px, the floating
@@ -308,12 +338,23 @@ as the work (owner request 2026-12-16: "remember to automatically write to .md w
   old teal `#13c6d7` or mint `#7fe0c4` on the website. The app's own colors are a separate choice.
 - The holiday looks in `site/site.js` stay a surprise on the website too: never describe them in page text.
 - **Ocean Light above, gemstones below** (owner choice 2026-12-19). Keep the original left-aligned headline,
-  one Android action and live download count. Preserve native page scrolling. Reserve sapphire and aquamarine
+  the two download buttons and live download count. Preserve native page scrolling. Reserve sapphire and aquamarine
   rocks for the final download section. Only display vocabulary that a visitor actually saved in the demo.
-- **GitHub star visibility without crowding the hero** (owner pick 2026-12-19): keep the single Android download button in the hero so the interactive demo stays visible above the fold on phones. Show the navbar GitHub pill with a `★` icon and live star count on phones too (using a compact globe + caret language picker under 430 px), reveal a dismissible post-download `#star-toast` prompt when a visitor taps an APK download link, and keep the full `★ Star on GitHub` button (with live star count) in the closing download section.
+- **GitHub star visibility without crowding the hero** (owner pick 2026-12-19): keep only the two download buttons in the hero (Google Play first, then GitHub, since 2026-12-31) so the interactive demo stays visible above the fold on phones. Show the navbar GitHub pill with a `★` icon and live star count on phones too (using a compact globe + caret language picker under 430 px), reveal a dismissible post-download `#star-toast` prompt when a visitor taps an APK download link, and keep the full `★ Star on GitHub` button (with live star count) in the closing download section.
 
 ### Explore reader and study controls
 
 - Keep the two Explore actions compact. Show the video and transcript first. Keep file and language management in the settings sheet once subtitles are present. Manual transcript scrolling suspends following until the learner returns to the current line.
 - Use one set of study controls for local and timed web captions. Keep floating, docked and transcript views available. Only start AI on an explicit request.
 - Show reader progress, empty pages, partial translations, matching languages and failures. A success indicator requires a rendered translation. Automatic reading is an explicit choice for one HTTPS host in the current browser session.
+- Explore web videos start in Floating. Tap the panel background for Quick settings,
+  a word to study it, or the play button to replay. Drag to reposition. Keep layout,
+  timing and file controls in Quick settings with a link to full Settings.
+- **One three-dot menu, no floating subtitle button** (owner picked it, 2026-12-30): the browser bar ends with a
+  three-dot menu holding Subtitles, Translate page and Bookmark. Nothing floats over the video when there is no line.
+  A small dot on the three dots is the only sign that a video has no subtitles. Translate page keeps its own languages.
+- **The subtitle panel must not blink** (owner report 2026-12-30): a finished line stays through a pause of up to
+  10 s before the next one, and 5 s when nothing follows. The panel hides only in a longer silence.
+- **List works like the YouTube panel** (owner ask 2026-12-30): scroll the lines and tap one to hear it again, with
+  the list following from there. Drag the handle to resize it. The X goes back to Floating. The chosen layout stays
+  from page to page in a tab.
