@@ -4,6 +4,7 @@
     let resultVersion=0,notifiedVersion=-1;
     let prefs=T.settings(), ready=false, revision=0, controls=null, row=null, mode=null,target=null,source=null,body=null,origin=null,prepare=null;
     let busy=false,lastLocal=null,blockedPair='',blockedState='', trackBuffer=new Map(), siteRequests=new Map(), nativeCache=null, timer=null, timerKey=null;
+    let lastAlignment=null;
     const engine=T.localEngine();
     const onlineCache=new Map();let onlineBusy=false,onlineFailure='',onlineEpoch=0,onlineContext='';
     const onlineKey=(s,lang,text)=>JSON.stringify([s.id,s.sourceKey,lang,prefs.target,text]);
@@ -43,7 +44,7 @@
             rate_limited:'Provider rate limit reached.',timeout:'Online translation timed out.',response_too_large:'Online translation response was too large.'};
           onlineFailure=errors[answer?.status]||'Online translation failed.';
         }
-      }).catch(()=>{if(epoch===onlineEpoch)onlineFailure='Online translation unavailable.'}).finally(()=>{onlineBusy=false;update()});
+      }).catch(()=>{const current=getState();if(epoch===onlineEpoch&&current.id===s.id&&current.sourceKey===s.sourceKey&&current.valid)onlineFailure='Online translation unavailable.'}).finally(()=>{onlineBusy=false;update()});
     }
     document.addEventListener('visibilitychange',()=>update());
     const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
@@ -58,9 +59,11 @@
     function render(text,label='',canPrepare=false){
       if(!row)return;
       setText(body,text);setText(origin,label);
-      origin.hidden=!label;prepare.hidden=!canPrepare;
-      prepare.textContent=prefs.mode==='online'?'Retry online AI':'Prepare local AI';
-      prepare.title=prefs.mode==='online'?'Retry the configured online AI provider':'Download or initialize Chrome local AI';
+      if(origin.hidden!==!label)origin.hidden=!label;
+      if(prepare.hidden!==!canPrepare)prepare.hidden=!canPrepare;
+      setText(prepare,prefs.mode==='online'?'Retry online AI':'Prepare local AI');
+      const title=prefs.mode==='online'?'Retry the configured online AI provider':'Download or initialize Chrome local AI';
+      if(prepare.title!==title)prepare.title=title;
       if(notifiedVersion!==resultVersion){notifiedVersion=resultVersion;onResultsChanged()}
     }
     function apply(value){
@@ -71,7 +74,10 @@
           if(s.site==='youtube'&&s.sourceKey)window.postMessage({dualsub:'subtitle-mine-translation-cancel',videoId:s.id,trackKey:s.sourceKey},location.origin);
         }
         resultVersion++;lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';
-        if(next.mode==='off'||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
+        clearTimeout(timer);timer=null;timerKey=null;
+        if(!['auto','local'].includes(next.mode)||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
+        lastAlignment=null;
+        if(!['auto','site'].includes(next.mode))nativeCache=null;
       }
       prefs=next;
       if(controls){
@@ -118,11 +124,25 @@
       return {controls,row};
     }
     function trackKey(s){return JSON.stringify([s.id,s.sourceKey,prefs.target])}
+    function currentAlignment(rows,cue){
+      if(lastAlignment?.rows===rows&&lastAlignment.cue===cue)return lastAlignment.value;
+      const value=T.aligned(rows,cue);lastAlignment={rows,cue,value};return value;
+    }
+    function nativeCacheValid(s){
+      if(!nativeCache||!s.video||!s.valid)return false;
+      const {track,size,first,last}=nativeCache,list=track.cues;
+      if(!list||list.length!==size||list[0]!==first||list[size-1]!==last||T.code(track.language)!==prefs.target)return false;
+      for(const candidate of s.video.textTracks||[])if(candidate===track)return s.validTrack(track);
+      return false;
+    }
+    function clearNativeCache(){
+      if(nativeCache){nativeCache=null;lastAlignment=null;resultVersion++}
+    }
     function nativeTranslation(s){
-      if(s.fragment||!s.video)return '';
+      if(s.fragment||!s.video){clearNativeCache();return ''}
       if(s.site==='youtube'){
         const requestKey=trackKey(s),found=trackBuffer.get(requestKey);
-        if(found){siteRequests.delete(requestKey);return T.aligned(found,s.cue)}
+        if(found){siteRequests.delete(requestKey);return currentAlignment(found,s.cue)}
         if(s.sourceKey&&!siteRequests.has(requestKey)){
           if(siteRequests.size>=8)siteRequests.delete(siteRequests.keys().next().value);
           siteRequests.set(requestKey,performance.now()+3500);
@@ -138,18 +158,22 @@
         }
         return '';
       }
-      const track=[...(s.video.textTracks||[])].find(t=>
-        ['captions','subtitles'].includes(t.kind)&&T.code(t.language)===prefs.target&&t.cues?.length&&s.validTrack(t));
-      if(!track)return '';
+      let track=null;
+      for(const candidate of s.video.textTracks||[]){
+        if((candidate.kind==='captions'||candidate.kind==='subtitles')&&T.code(candidate.language)===prefs.target&&candidate.cues?.length&&s.validTrack(candidate)){track=candidate;break}
+      }
+      if(!track){clearNativeCache();return ''}
       const size=track.cues.length,first=track.cues[0],last=track.cues[size-1];
       if(!nativeCache||nativeCache.track!==track||nativeCache.size!==size||nativeCache.first!==first||nativeCache.last!==last){
         nativeCache={track,size,first,last,rows:SubtitleMineStreams.trackRows(track)};resultVersion++;
       }
-      return T.aligned(nativeCache.rows,s.cue);
+      return currentAlignment(nativeCache.rows,s.cue);
     }
     window.addEventListener('message',e=>{
-      const d=e.data,s=getState();
-      if(!['translation-unavailable','translation-deferred','translated-track'].includes(d?.dualsub)||e.source!==window||e.origin!==location.origin||s.site!=='youtube'||d?.videoId!==s.id||
+      const d=e.data;
+      if(e.source!==window||e.origin!==location.origin||!['translation-unavailable','translation-deferred','translated-track'].includes(d?.dualsub))return;
+      const s=getState();
+      if(s.site!=='youtube'||d?.videoId!==s.id||
         !T.code(d?.target)||typeof d.trackKey!=='string'||d.trackKey.length>600||d.trackKey!==s.sourceKey)return;
       const k=JSON.stringify([d.videoId,d.trackKey,T.code(d.target)]);
       // A requested result may finish after switching mode. Retain the
@@ -175,11 +199,11 @@
       }catch{siteRequests.set(k,'unavailable')}
       update();
     });
-    function update(allowDownload=false){
+    function update(allowDownload=false,state=null){
       if(!row)return;
-      const s=getState();
-      row.hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||s.cue.nativeOnly;
-      if(row.hidden||!s.valid||!s.cue){render('');return}
+      const s=state||getState(),hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||!!s.cue.nativeOnly;
+      if(row.hidden!==hidden)row.hidden=hidden;
+      if(hidden){lastAlignment=null;if(nativeCache&&!nativeCacheValid(s))clearNativeCache();render('');return}
       const lang=T.code(s.language)||prefs.source;
       if(lang&&lang===prefs.target){render('Translation language matches the original.');return}
       if(prefs.mode==='auto'||prefs.mode==='site'){
@@ -222,15 +246,15 @@
     const peek={
       version:()=>resultVersion,enabled:()=>ready&&prefs.mode!=='off',
       reader(){
+        if(!ready||prefs.mode==='off')return ()=>'';
         const s=getState();
-        if(!ready||prefs.mode==='off'||!s.valid)return ()=>'';
+        if(!s.valid)return ()=>'';
         const lang=T.code(s.language)||prefs.source;
         if(lang&&lang===prefs.target)return ()=>'';
         let rows=null;
         if(['auto','site'].includes(prefs.mode)&&!s.fragment){
           rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
-          if(s.site!=='youtube'&&nativeCache&&[...(s.video?.textTracks||[])].includes(nativeCache.track)&&
-            s.validTrack(nativeCache.track)&&T.code(nativeCache.track.language)===prefs.target)rows=nativeCache.rows;
+          if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
         }
         return cue=>{
           if(cue.nativeOnly)return '';

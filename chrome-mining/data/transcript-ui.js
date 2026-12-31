@@ -6,14 +6,15 @@
     let root,toggle,list,search,follow,jump,meta,count,prev,next,translationButton,status;
     let open=false,showTranslation=true,context=null,rows=[],history=[],lastFragment=null,current=null,renderedRows=null;
     let results=[],page=0,query='',lastVersion=-1,drag=null,selected=null,renderedPage=-1,renderedCurrent=null,renderedSeek=null;
-    const rowCues=new WeakMap(),segments=new Map(),pageRows=new Map();let highlighted=null;
+    const rowCues=new WeakMap(),segments=new Map();let pageRows=new Map(),highlighted=null;
+    let rowLanguage='',rowVersion=-1,rowShowTranslation=false;
     function button(text,label,action){
       const b=make('button','',text);b.type='button';b.title=label;b.setAttribute('aria-label',label);
       b.addEventListener('click',e=>{if(e.isTrusted)action()});return b;
     }
     function clear(){
       rows=[];history=[];lastFragment=null;current=null;drag=null;selected=null;renderedRows=null;renderedCurrent=null;renderedPage=-1;results=[];page=0;
-      segments.clear();pageRows.clear();highlighted=null;list?.replaceChildren();if(status)status.textContent='';
+      segments.clear();pageRows.clear();highlighted=null;rowVersion=-1;list?.replaceChildren();if(status)status.textContent='';
     }
     function build(){
       root=make('aside');root.id='subtitle-mine-transcript';root.tabIndex=-1;root.hidden=true;root.setAttribute('aria-label','Transcript sidebar');
@@ -63,7 +64,7 @@
     }
     function setOpen(value){
       open=value;toggle.setAttribute('aria-expanded',String(open));toggle.textContent=open?'Hide transcript':'Transcript';
-      if(!open){drag=null;selected=null;segments.clear();pageRows.clear();highlighted=null;list.replaceChildren();renderedRows=null;results=[];renderedPage=-1}
+      if(!open){drag=null;selected=null;segments.clear();pageRows.clear();highlighted=null;rowVersion=-1;list.replaceChildren();renderedRows=null;results=[];renderedPage=-1}
       update(open);
     }
     function cueFor(el){return el?rowCues.get(el.closest('.sm-tr-row')):null}
@@ -127,23 +128,18 @@
       if(forceFollow||follow.checked&&moved&&!query){
         const index=results.indexOf(current);if(index>=0)page=Math.floor(index/pageSize);
       }
-      if(renderedPage!==page||sourceChanged||renderedSeek!==s.canSeek)paint(false);
+      if(renderedPage!==page||sourceChanged||renderedSeek!==s.canSeek)paint(false,s);
       else if(translationsChanged){
-        const translated=peek.reader();
-        for(const row of list.children){
-          const cue=rowCues.get(row);if(!cue)continue;
-          const text=translated(cue),old=row.querySelector('.sm-tr-translation');
-          if(text){if(old){if(old.textContent!==text)old.textContent=text}else row.querySelector('.sm-tr-content').append(make('div','sm-tr-translation',text))}
-          else old?.remove();
-        }
+        refreshTranslations(peek.reader());rowVersion=version;
       }
       lastVersion=version;
       if(moved||forceFollow||changed){
-        for(const row of list.children){
-          const active=rowCues.get(row)===current;
-          if(row.classList.toggle('sm-tr-active',active)){if(!row.hasAttribute('aria-current'))row.setAttribute('aria-current','true')}else if(row.hasAttribute('aria-current'))row.removeAttribute('aria-current');
-          if(active&&(forceFollow||follow.checked&&!query)&& (row.offsetTop<list.scrollTop||row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight))
-            list.scrollTop=Math.max(0,row.offsetTop-list.clientHeight*.25);
+        const previousRow=pageRows.get(renderedCurrent),activeRow=pageRows.get(current);
+        if(previousRow&&previousRow!==activeRow)setActive(previousRow,false);
+        if(activeRow){
+          setActive(activeRow,true);
+          if((forceFollow||follow.checked&&!query)&& (activeRow.offsetTop<list.scrollTop||activeRow.offsetTop+activeRow.offsetHeight>list.scrollTop+list.clientHeight))
+            list.scrollTop=Math.max(0,activeRow.offsetTop-list.clientHeight*.25);
         }
       }
       renderedCurrent=current;
@@ -158,36 +154,74 @@
       let saved=segments.get(cue);if(!saved||saved.lang!==lang){saved={lang,words:SubtitleMine.words(cue.text,lang)};segments.set(cue,saved);if(segments.size>pageSize*2)segments.delete(segments.keys().next().value)}
       return saved.words;
     }
-    function paint(scrollTop){
-      if(!open||root.hidden)return;
-      const s=getState(),maxPage=Math.max(0,Math.ceil(results.length/pageSize)-1);
-      page=Math.max(0,Math.min(page,maxPage));prev.disabled=page===0;next.disabled=page>=maxPage;
-      count.textContent=results.length?((page*pageSize+1)+'–'+Math.min((page+1)*pageSize,results.length)+' / '+results.length):'0 subtitles';
-      const frag=document.createDocumentFragment(), translation=showTranslation?peek.reader():()=>'';
-      pageRows.clear();highlighted=null;
-      for(const cue of results.slice(page*pageSize,(page+1)*pageSize)){
-        const row=make('div','sm-tr-row');rowCues.set(row,cue);pageRows.set(cue,row);
-        const timing=button(clock(cue.start),'Seek to '+clock(cue.start),()=>{if(valid(cue)&&s.canSeek&&!cue.fragment)seek(cue)});
-        timing.className='sm-tr-time';timing.disabled=!s.canSeek||!!cue.fragment||!!cue.nativeOnly;
-        if(timing.disabled)timing.title='Seeking unavailable for this caption';
-        const content=make('div','sm-tr-content'),text=make('div','sm-tr-text');
-        if(cue.nativeOnly)text.textContent='Overlapping captions: use native captions.';
-        else for(const word of words(cue,s.language)){
-          if(!word.word){text.append(document.createTextNode(word.text));continue}
-          const w=make('span','sm-tr-word',word.text);w.dataset.from=word.start;w.dataset.to=word.end;w.tabIndex=0;
-          w.setAttribute('role','button');w.setAttribute('aria-label','Mine '+word.text+' from transcript');text.append(w);
-        }
-        content.append(text);
-        const translated=translation(cue);
-        if(translated)content.append(make('div','sm-tr-translation',translated));
-        const add=button('+','Mine complete sentence',()=>capture(cue,0,cue.text.length,true));
-        add.className='sm-tr-add';add.disabled=!!cue.nativeOnly||!SubtitleMine.selectedPayload({text:cue.sentence,sentence:cue.sentence,offset:0},0,cue.sentence.length);
-        if(add.disabled)add.title='Complete sentence exceeds capture limit or is unavailable';
-        row.append(timing,content,add);if(cue===current){row.classList.add('sm-tr-active');row.setAttribute('aria-current','true')}
-        frag.append(row);
+    function setActive(row,active){
+      row.classList.toggle('sm-tr-active',active);
+      if(active){if(!row.hasAttribute('aria-current'))row.setAttribute('aria-current','true')}
+      else if(row.hasAttribute('aria-current'))row.removeAttribute('aria-current');
+    }
+    function setTranslation(row,value){
+      const old=row.querySelector('.sm-tr-translation');
+      if(value){if(old){if(old.textContent!==value)old.textContent=value}
+        else row.querySelector('.sm-tr-content').append(make('div','sm-tr-translation',value))}
+      else old?.remove();
+    }
+    function refreshTranslations(reader){for(const [cue,row] of pageRows)setTranslation(row,reader(cue))}
+    function createRow(cue,lang){
+      const row=make('div','sm-tr-row');rowCues.set(row,cue);
+      const timing=button(clock(cue.start),'Seek to '+clock(cue.start),()=>{if(valid(cue)&&!cue.fragment)seek(cue)});
+      timing.className='sm-tr-time';
+      const content=make('div','sm-tr-content'),text=make('div','sm-tr-text');
+      if(cue.nativeOnly)text.textContent='Overlapping captions: use native captions.';
+      else for(const word of words(cue,lang)){
+        if(!word.word){text.append(document.createTextNode(word.text));continue}
+        const w=make('span','sm-tr-word',word.text);w.dataset.from=word.start;w.dataset.to=word.end;w.tabIndex=0;
+        w.setAttribute('role','button');w.setAttribute('aria-label','Mine '+word.text+' from transcript');text.append(w);
       }
-      if(!results.length)frag.append(make('div','sm-tr-empty',query?'No matching subtitles.':'Waiting for subtitles.'));
-      const top=list.scrollTop;list.replaceChildren(frag);list.scrollTop=scrollTop?0:top;
+      content.append(text);
+      const add=button('+','Mine complete sentence',()=>capture(cue,0,cue.text.length,true));
+      add.className='sm-tr-add';add.disabled=!!cue.nativeOnly||!SubtitleMine.selectedPayload({text:cue.sentence,sentence:cue.sentence,offset:0},0,cue.sentence.length);
+      if(add.disabled)add.title='Complete sentence exceeds capture limit or is unavailable';
+      row.append(timing,content,add);return row;
+    }
+    function paint(scrollTop,state=null){
+      if(!open||root.hidden)return;
+      const s=state||getState(),maxPage=Math.max(0,Math.ceil(results.length/pageSize)-1);
+      page=Math.max(0,Math.min(page,maxPage));prev.disabled=page===0;next.disabled=page>=maxPage;
+      const summary=results.length?((page*pageSize+1)+'–'+Math.min((page+1)*pageSize,results.length)+' / '+results.length):'0 subtitles';
+      if(count.textContent!==summary)count.textContent=summary;
+      const version=peek.version(),refreshAll=rowVersion!==version||rowShowTranslation!==showTranslation;
+      let reader=null;
+      const translation=cue=>{if(!showTranslation)return '';reader??=peek.reader();return reader(cue)};
+      const nextRows=new Map(),top=list.scrollTop;
+      for(const cue of results.slice(page*pageSize,(page+1)*pageSize)){
+        const old=rowLanguage===s.language?pageRows.get(cue):null;
+        const row=old||createRow(cue,s.language);
+        nextRows.set(cue,row);
+        const timing=row.firstElementChild,disabled=!s.canSeek||!!cue.fragment||!!cue.nativeOnly;
+        if(timing.disabled!==disabled)timing.disabled=disabled;
+        const label=disabled?'Seeking unavailable for this caption':'Seek to '+clock(cue.start);
+        if(timing.title!==label)timing.title=label;
+        if(!old||refreshAll)setTranslation(row,translation(cue));
+        setActive(row,cue===current);
+      }
+      // Remove only rows leaving the bounded page, then insert only missing
+      // or reordered rows. Existing visible word spans retain their focus.
+      for(const [cue,row] of pageRows)if(nextRows.get(cue)!==row)row.remove();
+      const empty=list.querySelector('.sm-tr-empty');
+      if(!nextRows.size){
+        const message=query?'No matching subtitles.':'Waiting for subtitles.';
+        if(empty){if(empty.textContent!==message)empty.textContent=message}
+        else list.append(make('div','sm-tr-empty',message));
+      }else{
+        empty?.remove();let cursor=list.firstElementChild;
+        for(const row of nextRows.values()){
+          if(row!==cursor)list.insertBefore(row,cursor);
+          cursor=row.nextElementSibling;
+        }
+      }
+      pageRows=nextRows;rowLanguage=s.language;rowVersion=version;rowShowTranslation=showTranslation;
+      if(highlighted&&!highlighted.isConnected)highlighted=null;
+      if(scrollTop)list.scrollTop=0;else if(list.scrollTop!==top)list.scrollTop=top;
       if(selected)highlight(selected.cue,selected.from,selected.to);
       renderedPage=page;renderedSeek=s.canSeek;
     }
