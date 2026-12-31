@@ -187,4 +187,3 @@ with tempfile.TemporaryDirectory(prefix='sm-transcript-') as tmp:
             assert not errors,errors
             print('PASS transcript sidebar: bounded pages, follow, original and cached translation search, exact word/drag/full-sentence capture, Space, safe seeking, no extra AI, responsive layout, route reset and fragment history invalidation')
         finally:ctx.close()
-
