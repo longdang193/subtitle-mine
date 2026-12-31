@@ -21,3 +21,12 @@
 #subtitle-mine-bar .sm-status.sm-error{color:#ffc19d}
 #subtitle-mine-bar :focus-visible{outline:2px solid #65ddd0;outline-offset:2px}
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .ytp-caption-window-container{display:none!important}
+
+/* Netflix and Disney+ occupy the full viewport. Keep the mining line above
+   the video rather than pushing their native player off the screen. */
+#subtitle-mine-bar.sm-stream-overlay{position:fixed;top:76px;left:50%;transform:translateX(-50%);width:min(95vw,960px);z-index:2147483640;margin:0;box-shadow:0 3px 14px #0005}
+html.subtitle-mine-active:not(.subtitle-mine-show-native) .player-timedtext,
+html.subtitle-mine-active:not(.subtitle-mine-show-native) timed-text-override-region,
+html.subtitle-mine-active:not(.subtitle-mine-show-native) .hive-subtitle-renderer-wrapper,
+html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player .ardplayer-untertitel,
+html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player video::-webkit-media-text-track-container{opacity:0!important;transition:none!important}
