@@ -97,7 +97,7 @@
         return {state:error?.name==='NotAllowedError'?'prepare':error?.name==='NotSupportedError'?'unavailable':'error'};
       }
     }
-    return {run,cached,dispose};
+    return {run,cached,dispose,peek:(source,target,text)=>cache.get(JSON.stringify([source,target,text]))??null};
   }
   globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine};
 })();

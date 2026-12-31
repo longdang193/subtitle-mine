@@ -1,6 +1,7 @@
 (() => {
   const T=SubtitleMineTranslation, key='subtitleMineTranslation';
-  function create(getState){
+  function create(getState,onResultsChanged=()=>{}){
+    let resultVersion=0,notifiedVersion=-1;
     let prefs=T.settings(), ready=false, revision=0, controls=null, row=null, mode=null,target=null,source=null,body=null,origin=null,prepare=null;
     let busy=false,lastLocal=null,blockedPair='',blockedState='', trackBuffer=new Map(), siteRequests=new Map(), nativeCache=null, timer=null, timerKey=null;
     const engine=T.localEngine();
@@ -30,6 +31,7 @@
         if(epoch!==onlineEpoch||prefs.mode!=='online'||current.id!==s.id||current.sourceKey!==s.sourceKey||!current.valid)return;
         if(answer?.status==='ok'&&Array.isArray(answer.texts)&&answer.texts.length===texts.length&&
           answer.texts.every(t=>typeof t==='string'&&t.trim()&&t.length<=4000)){
+          resultVersion++;
           answer.texts.forEach((value,i)=>{
             onlineCache.set(keys[i],value.trim());
             if(onlineCache.size>256)onlineCache.delete(onlineCache.keys().next().value);
@@ -59,6 +61,7 @@
       origin.hidden=!label;prepare.hidden=!canPrepare;
       prepare.textContent=prefs.mode==='online'?'Retry online AI':'Prepare local AI';
       prepare.title=prefs.mode==='online'?'Retry the configured online AI provider':'Download or initialize Chrome local AI';
+      if(notifiedVersion!==resultVersion){notifiedVersion=resultVersion;onResultsChanged()}
     }
     function apply(value){
       const next=T.settings(value);
@@ -67,7 +70,7 @@
           const s=getState();
           if(s.site==='youtube'&&s.sourceKey)window.postMessage({dualsub:'subtitle-mine-translation-cancel',videoId:s.id,trackKey:s.sourceKey},location.origin);
         }
-        lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';
+        resultVersion++;lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';
         if(next.mode==='off'||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
       }
       prefs=next;
@@ -139,8 +142,9 @@
         ['captions','subtitles'].includes(t.kind)&&T.code(t.language)===prefs.target&&t.cues?.length&&s.validTrack(t));
       if(!track)return '';
       const size=track.cues.length,first=track.cues[0],last=track.cues[size-1];
-      if(!nativeCache||nativeCache.track!==track||nativeCache.size!==size||nativeCache.first!==first||nativeCache.last!==last)
-        nativeCache={track,size,first,last,rows:SubtitleMineStreams.trackRows(track)};
+      if(!nativeCache||nativeCache.track!==track||nativeCache.size!==size||nativeCache.first!==first||nativeCache.last!==last){
+        nativeCache={track,size,first,last,rows:SubtitleMineStreams.trackRows(track)};resultVersion++;
+      }
       return T.aligned(nativeCache.rows,s.cue);
     }
     window.addEventListener('message',e=>{
@@ -162,7 +166,7 @@
       try{
         const rows=DualSub.parseCaptions(d.text);
         if(rows.length&&rows.length<=20000){
-          trackBuffer.set(k,rows);
+          resultVersion++;trackBuffer.set(k,rows);
           if(trackBuffer.size>2){const evicted=trackBuffer.keys().next().value;trackBuffer.delete(evicted);siteRequests.delete(evicted)}
           // Successful state belongs to the bounded track cache, never to the
           // pending/failure table: eviction must allow a new request.
@@ -208,12 +212,37 @@
         lastLocal=result.state==='cancelled'?null:{request,state:result.state};
         if(result.state==='prepare'||result.state==='unavailable'){
           blockedPair=pair;blockedState=result.state;
-        }else if(result.state==='ok'){blockedPair='';blockedState=''}
+        }else if(result.state==='ok'){resultVersion++;blockedPair='';blockedState=''}
       }).finally(()=>{
         busy=false;update();
       });
     }
-    return {build,update};
+    // Sidebar reads only already available results, without touching LRU order
+    // or triggering a site/AI request. Search must not consume provider quota.
+    const peek={
+      version:()=>resultVersion,enabled:()=>ready&&prefs.mode!=='off',
+      reader(){
+        const s=getState();
+        if(!ready||prefs.mode==='off'||!s.valid)return ()=>'';
+        const lang=T.code(s.language)||prefs.source;
+        if(lang&&lang===prefs.target)return ()=>'';
+        let rows=null;
+        if(['auto','site'].includes(prefs.mode)&&!s.fragment){
+          rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
+          if(s.site!=='youtube'&&nativeCache&&[...(s.video?.textTracks||[])].includes(nativeCache.track)&&
+            s.validTrack(nativeCache.track)&&T.code(nativeCache.track.language)===prefs.target)rows=nativeCache.rows;
+        }
+        return cue=>{
+          if(cue.nativeOnly)return '';
+          const translated=!cue.fragment?T.aligned(rows,cue):'';
+          if(translated)return translated;
+          if(!lang||prefs.mode==='site')return '';
+          if(prefs.mode==='online')return onlineCache.get(onlineKey(s,lang,cue.text))||'';
+          return engine.peek(lang,prefs.target,cue.text)||'';
+        };
+      }
+    };
+    return {build,update,peek};
   }
   globalThis.SubtitleMineTranslationUI={create};
 })();

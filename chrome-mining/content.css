@@ -38,3 +38,42 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player vid
 #subtitle-mine-bar .sm-translation-line{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:3px 14px 9px;border-top:1px solid #303030;text-align:center;line-height:1.45;color:#c6d5e0;font-size:clamp(15px,1.5vw,19px);overflow-wrap:anywhere}
 #subtitle-mine-bar .sm-translation-origin{font-size:11px;color:#a6b1bf;margin-left:4px}
 #subtitle-mine-bar .sm-translation-line button{font-size:12px}
+
+/* The optional transcript stays separate from the site's video layout. On
+   YouTube it occupies the existing right column; otherwise it is inline or
+   a bounded right-side overlay for the two viewport-filling players. */
+#subtitle-mine-transcript{box-sizing:border-box;display:flex;flex-direction:column;min-width:0;width:100%;max-height:min(65vh,680px);margin:10px 0 12px;border:1px solid #414141;border-radius:10px;background:#1b1b1b;color:#f1f1f1;font:14px/1.5 "Segoe UI",Arial,sans-serif;overflow:hidden}
+#subtitle-mine-transcript[hidden],#subtitle-mine-transcript [hidden]{display:none!important}
+#subtitle-mine-transcript *{box-sizing:border-box}
+#subtitle-mine-transcript .sm-tr-head{display:grid;gap:8px;padding:12px;border-bottom:1px solid #414141}
+#subtitle-mine-transcript .sm-tr-heading,#subtitle-mine-transcript .sm-tr-tools,#subtitle-mine-transcript .sm-tr-footer,#subtitle-mine-transcript .sm-tr-paging{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
+#subtitle-mine-transcript .sm-tr-heading strong{font-size:16px}
+#subtitle-mine-transcript .sm-tr-meta,#subtitle-mine-transcript .sm-tr-tools,#subtitle-mine-transcript .sm-tr-footer{font-size:12px;color:#b9b9b9}
+#subtitle-mine-transcript button,#subtitle-mine-transcript .sm-tr-search{border:1px solid #484848;border-radius:5px;background:#292929;color:#f1f1f1;font:inherit;min-width:32px;min-height:32px;padding:4px 8px;cursor:pointer}
+#subtitle-mine-transcript button:hover{background:#404040}
+#subtitle-mine-transcript button:disabled{opacity:.55;cursor:default}
+#subtitle-mine-transcript .sm-tr-search{width:100%;cursor:text}
+#subtitle-mine-transcript input[type=checkbox]{accent-color:#56c5b7}
+#subtitle-mine-transcript .sm-tr-list{position:relative;overflow:auto;overscroll-behavior:contain;min-height:60px;flex:1}
+#subtitle-mine-transcript .sm-tr-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;border-bottom:1px solid #303030;border-left:3px solid transparent;padding:8px 9px;overflow-wrap:anywhere}
+#subtitle-mine-transcript .sm-tr-row.sm-tr-active{border-left-color:#56c5b7;background:#173c36}
+#subtitle-mine-transcript .sm-tr-time{font-size:12px;font-variant-numeric:tabular-nums;color:#7edbd0}
+#subtitle-mine-transcript .sm-tr-add{font-size:16px;color:#7edbd0}
+#subtitle-mine-transcript .sm-tr-text{white-space:pre-wrap;line-height:1.55}
+#subtitle-mine-transcript .sm-tr-word{cursor:pointer;border-radius:3px;padding:1px}
+#subtitle-mine-transcript .sm-tr-word:hover,#subtitle-mine-transcript .sm-tr-word:focus-visible,#subtitle-mine-transcript .sm-tr-word.sm-picked{background:#17544b;text-decoration:underline;text-decoration-color:#74e0cc;text-underline-offset:3px}
+#subtitle-mine-transcript .sm-tr-translation{font-size:12px;color:#b8c6ce;margin-top:3px}
+#subtitle-mine-transcript .sm-tr-footer{padding:8px 12px;border-top:1px solid #414141}
+#subtitle-mine-transcript .sm-tr-footer [aria-pressed=true]{color:#7edbd0}
+#subtitle-mine-transcript .sm-tr-empty,#subtitle-mine-transcript .sm-tr-status{padding:8px 12px;color:#b9b9b9;font-size:12px}
+#subtitle-mine-transcript .sm-tr-status:empty{display:none}
+#subtitle-mine-transcript .sm-tr-status.sm-error{color:#ffc19d}
+#subtitle-mine-transcript :focus-visible{outline:2px solid #65ddd0;outline-offset:1px}
+#subtitle-mine-transcript.sm-tr-overlay{position:fixed;right:12px;width:min(365px,calc(100vw - 24px));z-index:2147483641;margin:0;box-shadow:0 3px 14px #0005;top:max(8px,min(var(--sm-tr-top,220px),calc(100vh - 180px)));max-height:calc(100vh - max(8px,min(var(--sm-tr-top,220px),calc(100vh - 180px))) - 12px);overflow:auto}
+@media(min-width:1000px),(min-width:640px) and (max-height:400px){
+  #subtitle-mine-bar.sm-stream-overlay.sm-tr-open{left:12px;transform:none;width:calc(100vw - min(365px,40vw) - 36px)}
+  #subtitle-mine-transcript.sm-tr-overlay{top:76px;width:min(365px,40vw);max-height:calc(100vh - 88px)}
+}
+@media(min-width:640px) and (max-height:400px){
+  #subtitle-mine-bar.sm-stream-overlay.sm-tr-open,#subtitle-mine-transcript.sm-tr-overlay{top:8px;max-height:calc(100vh - 16px);overflow:auto}
+}

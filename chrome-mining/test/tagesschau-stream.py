@@ -146,6 +146,18 @@ with tempfile.TemporaryDirectory(prefix='subtitle-tagesschau-') as tmp:
                 'payload':{'type':'mine','sentence':'Das dritte Video ist neu.','expression':'neu','start':21,'end':24}}
             seek('third',11.5,'Erste Stimme. Zweite Stimme.')
             seek('third',13.5,'Erste Stimme.')
+            # The sidebar represents both overlapping subtitle voices and uses
+            # the selected third player, not the previously detached article player.
+            page.get_by_role('button',name='Toggle transcript',exact=True).click()
+            sidebar=page.locator('#subtitle-mine-transcript');sidebar.wait_for()
+            assert sidebar.evaluate("e=>e.previousElementSibling.id")=='subtitle-mine-bar'
+            search=sidebar.get_by_role('searchbox',name='Search transcript');search.fill('Zweite Stimme')
+            assert sidebar.locator('.sm-tr-row').count()>=1
+            sidebar.get_by_role('button',name='Mine Zweite from transcript',exact=True).first.click()
+            page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
+            assert worker.evaluate('received.at(-1).message.payload.expression')=='Zweite'
+            assert worker.evaluate('received.at(-1).message.watchUrl')==origin+'/multimedia/video'
+            sidebar.get_by_role('button',name='Close transcript').click()
             assert not errors,errors
             print('PASS Tagesschau: exact TTML handoff, two-player selection and pause/resume, timed navigation, scoped native preference, source race and player replacement')
         finally:context.close()
