@@ -63,15 +63,10 @@ internal fun withUpgrades(
 ): List<SubtitleSegment> {
     val lookup = upgrades.lookup
     val sentences = HashSet<List<String>>()
-    // Build the sentence index only when needed. One upgrade pass can change many
-    // sentences, but the original rows must not be mutated or copied per sentence.
-    val sentenceRows by lazy(LazyThreadSafetyMode.NONE) {
-        val groups = HashMap<Pair<String, List<Int>>, MutableList<Int>>()
-        rows.forEachIndexed { index, row ->
-            row.sentence?.let { groups.getOrPut(it.text to it.cuts) { mutableListOf() }.add(index) }
-        }
-        groups
-    }
+    // Streaming replies often contain just one cached sentence. Scan once for it;
+    // only build the full index if another sentence actually needs a lookup.
+    var searchedSentence = false
+    var sentenceRows: Map<Pair<String, List<Int>>, List<Int>>? = null
     var updated: MutableList<SubtitleSegment>? = null
     for (index in rows.indices) {
         val current = updated ?: rows
@@ -80,7 +75,20 @@ internal fun withUpgrades(
         val texts = rowTranslationTexts(row)
         if (sentence != null && !sentences.add(texts)) continue
         val translated = lookup(texts.first())?.trim() ?: continue
-        val indices = if (sentence == null) listOf(index) else sentenceRows.getValue(sentence.text to sentence.cuts)
+        val indices =
+            when {
+                sentence == null -> listOf(index)
+                !searchedSentence -> {
+                    searchedSentence = true
+                    rows.indices.filter { i ->
+                        rows[i].sentence?.let { it.text == sentence.text && it.cuts == sentence.cuts } == true
+                    }
+                }
+                else -> {
+                    val groups = sentenceRows ?: indexSentenceRows(rows).also { sentenceRows = it }
+                    groups.getValue(sentence.text to sentence.cuts)
+                }
+            }
         if (alreadyShows(current, indices, translated)) continue
         val prefixes =
             sentence?.let {
@@ -95,6 +103,14 @@ internal fun withUpgrades(
         }
     }
     return updated ?: rows
+}
+
+private fun indexSentenceRows(rows: List<SubtitleSegment>): Map<Pair<String, List<Int>>, List<Int>> {
+    val groups = HashMap<Pair<String, List<Int>>, MutableList<Int>>()
+    rows.forEachIndexed { index, row ->
+        row.sentence?.let { groups.getOrPut(it.text to it.cuts) { mutableListOf() }.add(index) }
+    }
+    return groups
 }
 
 /** Whether every row of the sentence is translated and together they read as part of [translated]. */

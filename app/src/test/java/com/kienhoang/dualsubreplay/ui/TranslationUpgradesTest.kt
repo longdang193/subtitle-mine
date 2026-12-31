@@ -70,6 +70,29 @@ class TranslationUpgradesTest {
         assertEquals(second.translatedText, rows[0].translatedText)
     }
 
+    @Test fun aSingleCachedSentenceDoesNotIndexUnrelatedRows() {
+        var unrelatedHashes = 0
+        val unrelatedCuts =
+            object : AbstractList<Int>() {
+                override val size = 1
+                override fun get(index: Int): Int = 4
+                override fun hashCode(): Int {
+                    unrelatedHashes++
+                    return super.hashCode()
+                }
+            }
+        val unrelated = List(126) { i ->
+            val text = "Row $i is not cached."
+            SubtitleSegment(i + 2L, i * 1000L, (i + 1) * 1000L, text, sentence = SentenceSlice(text, unrelatedCuts, 0))
+        }
+        val rows = googleRows.take(2) + unrelated
+        val upgraded = withUpgrades(rows) { ai[it] }
+        assertEquals("Thực tế là có hai chuyện khác nhau", upgraded[0].translatedText)
+        assertEquals("đang diễn ra cùng lúc.", upgraded[1].translatedText)
+        assertEquals(0, unrelatedHashes)
+        unrelated.indices.forEach { i -> assertSame(unrelated[i], upgraded[i + 2]) }
+    }
+
     @Test fun denseWindowUpgradesAllRowsWithoutMutatingTheInput() {
         val rows = List(128) { i -> SubtitleSegment(i.toLong(), i * 1000L, (i + 1) * 1000L, "Row $i") }
         val upgraded = withUpgrades(rows) { "Translation of $it" }
