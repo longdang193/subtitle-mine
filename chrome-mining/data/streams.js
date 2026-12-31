@@ -11,6 +11,7 @@
   function isVisible(v){
     const r=v.getBoundingClientRect(), style=getComputedStyle(v);
     return r.width>0&&r.height>0&&style.visibility==='visible'&&
+      (typeof v.checkVisibility!=='function'||v.checkVisibility({opacityProperty:true,visibilityProperty:true}))&&
       !v.closest('[hidden],[aria-hidden="true"]');
   }
   function video(site,preferred=null){

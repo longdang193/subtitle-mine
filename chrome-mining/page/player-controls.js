@@ -13,6 +13,7 @@
       const all=[...document.querySelectorAll('disney-web-player video')].filter(v=>{
         const r=v.getBoundingClientRect();
         return v.readyState>0&&r.width>0&&r.height>0&&getComputedStyle(v).visibility==='visible'&&
+          (typeof v.checkVisibility!=='function'||v.checkVisibility({opacityProperty:true,visibilityProperty:true}))&&
           !v.closest('[hidden],[aria-hidden="true"]');
       });
       const video=all.includes(eventVideo)?eventVideo:null;
