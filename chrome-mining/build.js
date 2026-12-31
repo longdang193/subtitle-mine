@@ -8,4 +8,6 @@ for(const f of ['page/hook.js','data/captions.js','icons/icon16.png','icons/icon
  const out=path.join(dest,f);fs.mkdirSync(path.dirname(out),{recursive:true});fs.copyFileSync(path.join(root,'browser-extension',f),out);
 }
 fs.copyFileSync(path.join(root,'LICENSE'),path.join(dest,'LICENSE'));
+fs.copyFileSync(path.join(root,'THIRD_PARTY_NOTICES.md'),path.join(dest,'THIRD_PARTY_NOTICES.md'));
+fs.copyFileSync(path.join(src,'README.md'),path.join(dest,'README.md'));
 console.log(dest);

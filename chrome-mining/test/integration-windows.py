@@ -12,18 +12,29 @@ base=Path(tmp.name)
 ROOT=base/'ai-tools';ROOT.mkdir()
 for filename in ('AI-Tools.ahk','settings.ini.default'):
  shutil.copyfile(args.ai_tools_checkout/filename,ROOT/filename)
-for folder in ('lib','res'):
+for folder in ('lib','res','chrome-bridge'):
  shutil.copytree(args.ai_tools_checkout/folder,ROOT/folder)
 EXT=Path(__file__).resolve().parents[2]/'build'/'chrome-mining'
-HOST=base/'SubtitleMineBridge.exe'
-csc=Path(os.environ['WINDIR'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
-subprocess.run([str(csc),'/nologo','/target:exe','/optimize+','/r:System.Web.Extensions.dll','/out:'+str(HOST),str(args.ai_tools_checkout/'chrome-bridge'/'NativeHost.cs')],check=True)
+# Redirect just the AHK application's registry key in the isolated copy. The
+# installed user's actual Chrome bridge registration is never touched.
+TESTREG=fr'Software\AI-Tools\SubtitleMineTest-{os.getpid()}'
+bridge_script=ROOT/'lib'/'VocabularyChromeBridge.ahk'
+bridge_text=bridge_script.read_text(encoding='utf-8-sig')
+original_key=r'HKCU\Software\Google\Chrome\NativeMessagingHosts\io.vocabularycapture.subtitle_mine'
+assert bridge_text.count(original_key)==1
+bridge_script.write_text(bridge_text.replace(original_key, 'HKCU\\'+TESTREG),encoding='utf-8')
+app_env={**os.environ,'LOCALAPPDATA':str(base/'managed-cache')}
+managed_root=Path(app_env['LOCALAPPDATA'])/'AI-Tools'/'SubtitleMineBridge'
+HOST=managed_root/'SubtitleMineBridge.exe'
+# Avoid matching the user's Start with Windows shortcut name.
+script=ROOT/'AI-Tools-fixture.ahk'
+(ROOT/'AI-Tools.ahk').rename(script)
 EXID='jmndlcenklhmlgfgdidiebglicgnaocj'
 ORIGIN=f'chrome-extension://{EXID}/'
 TITLE='AI Tools Vocabulary Capture Bridge v1'
 REG=r'Software\Chromium\NativeMessagingHosts\io.vocabularycapture.subtitle_mine'
 settings=ROOT/'settings.ini'
-manifest=base/'host.json'
+manifest=managed_root/'host.json'
 video=base/'synthetic.mp4'
 subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=640x360:r=10','-t','24','-c:v','libx264','-pix_fmt','yuv420p',str(video)],check=True)
 def native(payload,origin=ORIGIN):
@@ -59,17 +70,31 @@ assert not settings.exists()
 try:
  with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG): raise AssertionError('Existing registration; do not touch')
 except FileNotFoundError:pass
-assert native(P)=='not_running'
-assert native({**P,'expression':'changed'})=='invalid'
-assert native(P,'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/')=='unauthorized'
 settings.write_text('[settings]\ndefault_mode=mode_fixture\nconfirm_before_send=false\nmine_hotkey=^!+F12\nask_hotkey=^!+F8\nmenu_hotkey=^!+F11\ncancel_hotkey=^!+F10\n[mode_fixture]\nendpoint=http://127.0.0.1:1/v1/chat/completions\napi_key=test-only-key\nmodel=fixture\n[popup_menu]\n',encoding='utf-8')
-manifest.write_text(json.dumps({'name':'io.vocabularycapture.subtitle_mine','description':'isolated test','path':str(HOST),'type':'stdio','allowed_origins':[ORIGIN]}))
-with winreg.CreateKey(winreg.HKEY_CURRENT_USER,REG) as key:winreg.SetValueEx(key,None,0,winreg.REG_SZ,str(manifest))
 app=None
 errors=[]
+registered=[]
+def start_app():
+ return subprocess.Popen([str(args.ahk),'/ErrorStdOut',str(script)],cwd=ROOT,env=app_env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW)
 try:
- app=subprocess.Popen([str(args.ahk),'/ErrorStdOut',str(ROOT/'AI-Tools.ahk')],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW)
+ # No opt-in registration means the normal entry point does not build a host.
+ app=start_app();time.sleep(1)
+ assert app.poll() is None and not find(TITLE,'AutoHotkeyGUI') and not managed_root.exists()
+ app.terminate();app.wait(timeout=5);app=None
+ # Simulate the already-enabled setting, then let AI Tools build/repair its
+ # own host on normal startup. No installer script or second AHK is involved.
+ for path in (TESTREG,REG):
+  try:
+   with winreg.OpenKey(winreg.HKEY_CURRENT_USER,path):raise AssertionError('Existing registration; do not touch: '+path)
+  except FileNotFoundError:pass
+  with winreg.CreateKey(winreg.HKEY_CURRENT_USER,path) as key:winreg.SetValueEx(key,None,0,winreg.REG_SZ,str(manifest))
+  registered.append(path)
+ app=start_app()
  wait(lambda:find(TITLE,'AutoHotkeyGUI'))
+ assert HOST.is_file() and manifest.is_file() and (managed_root/'host.receipt.json').is_file()
+ assert native({**P,'expression':'changed'})=='invalid'
+ assert native(P,'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/')=='unauthorized'
+ built=HOST.stat().st_mtime_ns
  fg=win32gui.GetForegroundWindow()
  print('native status',native(P),flush=True)
  assert S in controls(app.pid) and 'Haustausch' in controls(app.pid),controls(app.pid)
@@ -129,8 +154,15 @@ try:
    assert not errors,errors
    print('PASS real Chromium unpacked extension, page caption hook, word + phrase handoff to actual AHK, Space pause/resume',flush=True)
   finally:context.close()
+ # Reload the already-enabled application. The built helper should be reused.
+ app.terminate();app.wait(timeout=5);app=None
+ assert native(P)=='not_running'
+ app=start_app();wait(lambda:find(TITLE,'AutoHotkeyGUI'))
+ assert HOST.stat().st_mtime_ns==built, 'Unchanged helper recompiled'
+ assert native(P)=='ok'
+ print('PASS disabled startup, automatic managed build, unchanged reload reuse',flush=True)
 finally:
  if app: app.terminate();app.wait(timeout=5)
- winreg.DeleteKey(winreg.HKEY_CURRENT_USER,REG)
+ for key in registered:winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key)
  if settings.exists():settings.unlink()
  if manifest.exists():manifest.unlink()
