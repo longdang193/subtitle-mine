@@ -13,7 +13,7 @@ function harness(nativeStatus='ok'){
       return nativeStatus==='fail'?Promise.reject(new Error('missing')):Promise.resolve({status:nativeStatus});
     }
   }}});
-  sandbox.importScripts=file=>vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),sandbox);
+  sandbox.importScripts=(...files)=>files.forEach(file=>vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),sandbox));
   vm.runInContext(fs.readFileSync(path.join(root,'background.js'),'utf8'),sandbox);
   return {calls,send:(m,s=sender)=>new Promise(resolve=>listener(m,s,v=>resolve(v.status)))};
 }
@@ -42,4 +42,17 @@ test('reject non-watch or malformed envelope, without forwarding extra fields',a
 test('native status is propagated and unavailable bridge is explicit',async()=>{
   assert.equal(await harness('busy').send(envelope()),'busy');
   assert.equal(await harness('fail').send(envelope()),'bridge_missing');
+});
+
+test('supported sites accept same-origin SPA watch contexts, never cross-origin or home-only',async()=>{
+  const h=harness();
+  for(const [origin,path] of [['https://www.netflix.com','/watch/123456'],['https://www.disneyplus.com','/de-de/play/abc-123'],['https://www.disneyplus.com','/video/abc-123'],['https://www.tagesschau.de','/multimedia/index.html']]){
+    const s={...sender,origin,url:origin+'/'};
+    assert.equal(await h.send({watchUrl:origin+path,payload},s),'ok');
+    assert.equal(await h.send(envelope(),s),'invalid_context');
+  }
+  for(const [origin,path] of [['https://www.netflix.com','/browse'],['https://www.disneyplus.com','/home'],['https://www.netflix.com','/watch/123/extra'],['https://evil.netflix.com','/watch/123']])
+    assert.equal(await h.send({watchUrl:origin+path,payload},{...sender,origin,url:origin+'/'}),'invalid_context');
+  assert.equal(h.calls.length,4);
+  assert.ok(h.calls.every(x=>JSON.stringify(x.message)===JSON.stringify(payload)));
 });

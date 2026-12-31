@@ -199,3 +199,29 @@ The Chrome extension carries these data files (the first two are copies of the a
 - **English grammar points** (`browser-extension/data/english-grammar.js`): the Android app's catalogue and explanations,
   generated from its source (MIT). Their CEFR levels follow the CEFR-J Grammar Profile Version 20180315 (only the
   levels are used).
+
+## Chrome mining browser extension: LinguaMiner
+
+Netflix and Disney+ player/caption adapter interface details are informed by [LinguaMiner, revision e5ea064d](https://github.com/thecopybookhare-cmd/lingua-miner/tree/e5ea064d97736d45901109f63e64ed21f8dc4e21) (MIT). No media downloader, recorder, DRM handling, dictionaries, or server is bundled from LinguaMiner.
+
+MIT License
+
+Copyright (c) 2026 thecopybookhare
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
