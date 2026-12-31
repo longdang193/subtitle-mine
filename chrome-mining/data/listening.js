@@ -1,0 +1,53 @@
+// A listening pause is based on actual timed source cues, never guessed from
+// the synthetic timestamps assigned to live DOM caption fragments.
+(() => {
+  const mode=value=>['chunk','sentence'].includes(value)?value:'off';
+  function plan(raw,cues){
+    const rows=raw.filter(c=>Number.isFinite(c.start)&&Number.isFinite(c.end)&&c.end>c.start&&typeof c.text==='string'&&c.text.trim()&&c.text.length<=4000)
+      .sort((a,b)=>a.start-b.start);
+    // Do not stop midway through an overlapping speaker's cue.
+    const groups=[];
+    for(const row of rows){
+      const last=groups.at(-1);
+      if(last&&row.start<last.end){last.end=Math.max(last.end,row.end);last.overlap=true}
+      else groups.push({start:row.start,end:row.end,overlap:false});
+    }
+    const sentence=[];let g=0;
+    for(const cue of cues){
+      while(g<groups.length&&groups[g].end<cue.end)g++;
+      if(!cue.nativeOnly&&groups[g]&&!groups[g].overlap&&cue.offset+cue.text.length===cue.sentence.length&&
+        SubtitleMine.completeSentence(cue.sentence)&&cue.end>cue.start)sentence.push(cue.end);
+    }
+    return {chunk:groups.map(g=>g.end),sentence};
+  }
+  function nextAfter(ends,time){
+    let lo=0,hi=ends.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(ends[mid]<=time)lo=mid+1;else hi=mid}
+    return ends[lo];
+  }
+  function create(){
+    let ends=null,target,held=null,lastTime;
+    function reset(){ends=null;target=undefined;held=null;lastTime=undefined}
+    function sample(list,time,playing,{resetClock=false,resume=false}={}){
+      if(!list?.length||!Number.isFinite(time)){reset();return {}}
+      if(ends!==list||resetClock||time<lastTime){reset();ends=list}
+      if(resume){held=null;target=undefined}
+      lastTime=time;
+      if(!playing){target=undefined;return {held}}
+      // Disney's native control can acknowledge a pause before its video
+      // emits the pause event. Keep the just-heard cue briefly while that
+      // command settles, but release it if the player continues.
+      if(held!==null){
+        if(time-held<.4)return {held};
+        held=null;target=undefined;
+      }
+      if(target!==undefined&&time>=target){
+        held=target;target=undefined;return {pause:held,held};
+      }
+      if(target===undefined)target=nextAfter(ends,time);
+      return {deadline:target};
+    }
+    return {sample,reset};
+  }
+  globalThis.SubtitleMineListening={mode,plan,create,nextAfter};
+})();

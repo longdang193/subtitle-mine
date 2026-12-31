@@ -1,0 +1,49 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+require('../data/mining.js');require('../data/listening.js');require('../data/streams.js');require('../../browser-extension/data/captions.js');
+const {mode,plan,create,nextAfter}=SubtitleMineListening;
+const row=(start,end,text)=>({start,end,text});
+test('chunk pauses use actual cue ends, sentence pauses use final sentence fragment including a timed cut',()=>{
+  const raw=[row(1,2,'Wir lernen'),{...row(2,5,'Deutsch. Weiter.'),words:[{text:'Deutsch.',time:2},{text:'Weiter.',time:4}]},row(6,7,'Unfinished')];
+  const cues=SubtitleMine.miningCues(raw,'de');
+  assert.deepEqual(plan(raw,cues),{chunk:[2,5,7],sentence:[4,5]});
+  assert.equal(mode('invalid'),'off');assert.equal(mode('sentence'),'sentence');
+});
+test('overlap groups pause only after simultaneous cues finish, not at ambiguous sentence cuts',()=>{
+  const raw=[row(1,3,'A.'),row(2,4,'B.'),row(4,5,'C.')];
+  assert.deepEqual(plan(raw,SubtitleMineStreams.timeline(raw,'en')),{chunk:[4,5],sentence:[5]});
+});
+test('pause each boundary once and hold the completed cue through pause, resume, replay and seeks',()=>{
+  const state=create(),ends=[2,4,6];
+  assert.equal(state.sample(ends,1,true).deadline,2);
+  assert.equal(state.sample(ends,1.999,true).deadline,2);
+  assert.deepEqual(state.sample(ends,2.01,true),{pause:2,held:2});
+  assert.equal(state.sample(ends,2.01,false).held,2);
+  assert.equal(state.sample(ends,2.01,true,{resume:true}).deadline,4);
+  assert.equal(state.sample(ends,4.03,true).pause,4);
+  assert.equal(state.sample(ends,5,false,{resetClock:true}).held,null);
+  assert.equal(state.sample(ends,5,true,{resume:true}).deadline,6);
+  assert.equal(state.sample(ends,1.5,true,{resetClock:true}).deadline,2);
+  assert.equal(state.sample(ends,2.1,true).pause,2);
+});
+test('manual pauses, clock discontinuities, track replacement, end-of-track and off never trigger stale pauses',()=>{
+  const s=create(),a=[2,4],b=[3,5];
+  assert.equal(s.sample(a,1,true).deadline,2);
+  assert.equal(s.sample(a,1.5,false).held,null);
+  assert.equal(s.sample(a,1.5,true).deadline,2);
+  assert.equal(s.sample(a,3,true,{resetClock:true}).deadline,4);
+  assert.equal(s.sample(b,3.2,true).deadline,5);
+  assert.deepEqual(s.sample(null,5,true),{});
+  assert.equal(s.sample(b,5,true).deadline,undefined);
+  assert.equal(nextAfter(b,3),5);
+  assert.equal(s.sample(b,1,true).deadline,3);
+});
+
+test('asynchronous native pause settles once, without retrying or holding forever after failure',()=>{
+  const s=create(),ends=[2,4];
+  s.sample(ends,1,true);assert.equal(s.sample(ends,2,true).pause,2);
+  assert.deepEqual(s.sample(ends,2.1,true),{held:2});
+  assert.equal(s.sample(ends,2.2,false).held,2);
+  assert.equal(s.sample(ends,2.2,true,{resume:true}).deadline,4);
+  s.sample(ends,1,true,{resetClock:true});s.sample(ends,2,true);
+  assert.equal(s.sample(ends,2.5,true).deadline,4);
+});

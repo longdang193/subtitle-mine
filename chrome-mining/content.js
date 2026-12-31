@@ -3,6 +3,8 @@
   let cues=[], language='', active=-1, drag=null, busy=false, requestGeneration=0, ccAttempt=0, queued=false;
   let sourceTrackKey='', streamRevision=0, transcriptEpoch=0;
   let transcript=null;
+  const listening=SubtitleMineListening.create(), listeningKey='subtitleMineListening';
+  let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
@@ -40,6 +42,7 @@
   let tagSourceKey=null, tagAbort=null, tagRows=null, tagMetadata=null, tagSource=null, streamObserver=null, streamError=false, badgeObserver=null, observedBadge=null;
   function resetStream(){
     streamRevision++;transcriptEpoch++;
+    clearListeningPlan();
     tagAbort?.abort();tagAbort=null;tagSourceKey=null;tagRows=null;tagMetadata=null;tagSource=null;
     observedTextTrack?.removeEventListener('cuechange',schedule);observedTextTrack=null;
     streamMode='none';streamShown=false;ignoredFragment='';streamTrack=null;streamTrackLength=-1;
@@ -48,6 +51,7 @@
   function replaceStreamCues(raw,lang,mode){
     if(mode!==streamMode||lang!==language){streamRevision++;transcriptEpoch++}
     cues=mode==='fragment'?raw:streams.timeline(raw,lang);
+    setListeningPlan(mode==='fragment'?null:raw);
     language=lang;streamMode=mode;active=-1;drag=null;selection=null;
     // syncStream runs only inside refresh; render the final current cue once.
   }
@@ -155,6 +159,47 @@
       preferenceSaving=false;applyNativeCaptionPreference(showNativeCaptions);
     }
   }
+  function clearListeningPlan(){listeningPlan=null;listening.reset();listeningHeld=null}
+  function setListeningPlan(raw){
+    clearListeningPlan();
+    if(raw?.length)listeningPlan=SubtitleMineListening.plan(raw,cues);
+  }
+  function resetListening(){listening.reset();listeningHeld=null}
+  function applyListeningMode(value){
+    const mode=SubtitleMineListening.mode(value);
+    if(listeningMode!==mode){listeningMode=mode;resetListening()}
+    if(listeningControl){listeningControl.value=mode;listeningControl.disabled=!listeningReady;refresh()}
+  }
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area!=='local'||!Object.hasOwn(changes,listeningKey))return;
+    listeningRevision++;applyListeningMode(changes[listeningKey].newValue);
+  });
+  const initialListeningRevision=listeningRevision;
+  chrome.storage.local.get({[listeningKey]:'off'}).then(values=>{
+    listeningReady=true;
+    applyListeningMode(initialListeningRevision===listeningRevision?values[listeningKey]:listeningMode);
+  }).catch(()=>{if(listeningControl)listeningControl.title='Could not load Listening mode. Reload the page.'});
+  async function saveListeningMode(event){
+    if(!event.isTrusted||!listeningReady){applyListeningMode(listeningMode);return}
+    const mode=SubtitleMineListening.mode(listeningControl.value),revision=listeningRevision;
+    try{
+      await chrome.storage.local.set({[listeningKey]:mode});
+      if(revision===listeningRevision)applyListeningMode(mode);
+    }catch{applyListeningMode(listeningMode);announce('Could not save Listening mode. Retry.',true)}
+    if(panel?.isConnected&&!panel.hidden&&document.activeElement===listeningControl)panel.focus({preventScroll:true});
+  }
+  function listeningStatus(valid){
+    if(!listeningNote)return;
+    let message='';
+    if(listeningMode!=='off'){
+      if(listeningHeld!==null)message='Paused after '+(listeningMode==='chunk'?'chunk':'sentence')+' · Space to resume';
+      else if(valid&&streamMode==='fragment')message='Listening pauses need timed subtitles; live fragments have no reliable end time.';
+      else if(valid&&listeningPlan&&!listeningPlan[listeningMode].length)message='No '+(listeningMode==='chunk'?'chunk':'complete sentence')+' boundaries available.';
+      else if(valid&&!listeningPlan)message='Listening mode: waiting for timed subtitles.';
+    }
+    if(listeningNote.textContent!==message)listeningNote.textContent=message;
+  }
+  function heldListeningIndex(){return listeningHeld===null?-1:SubtitleMine.displayedLine(cues,listeningHeld-0.000001)}
   const adShowing=()=>streams.ad(site,observedPlayer);
   // A refresh is synchronous: resolve the player, route, ad and fullscreen
   // once. Independent user/event callbacks still obtain a fresh live check.
@@ -165,7 +210,7 @@
       !(snapshot?snapshot.ad:adShowing())&&(!fullscreen||(!youtube&&fullscreen!==playerVideo));
   }
   function displayedCaption(live=liveContext()){
-    return live?(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,playerVideo.currentTime)):-1;
+    return live?(listeningHeld!==null?heldListeningIndex():streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,playerVideo.currentTime)):-1;
   }
   function idleText(ad=adShowing()){
     if(ad)return 'Captions resume after the ad.';
@@ -191,10 +236,11 @@
   function cancelBoundary(){
     if(boundaryTimer!==null){clearTimeout(boundaryTimer);boundaryTimer=null}
   }
-  function scheduleBoundary(index,playing,time){
+  function scheduleBoundary(index,playing,time,listeningDeadline){
     cancelBoundary();
     if(playerVideo.paused||playerVideo.seeking||playerVideo.readyState<3||playerVideo.playbackRate<=0)return;
-    const boundary=playing>=0?Math.min(cues[playing].end,cues[index+1]?.start??Infinity):cues[index+1]?.start;
+    const captionBoundary=playing>=0?Math.min(cues[playing].end,cues[index+1]?.start??Infinity):cues[index+1]?.start;
+    const boundary=Math.min(captionBoundary??Infinity,listeningDeadline??Infinity);
     if(!Number.isFinite(boundary)||boundary<=time)return;
     const delay=(boundary-time)*1000/playerVideo.playbackRate;
     // timeupdate resynchronizes the clock. There is no polling during silence,
@@ -202,7 +248,7 @@
     if(delay<=1000)boundaryTimer=setTimeout(()=>{
       boundaryTimer=null;
       refresh(false);
-    },Math.max(1,delay+10));
+    },Math.max(1,delay+(boundary===listeningDeadline?2:10)));
   }
   function refresh(reschedule=true){
     if(!panel)return;
@@ -212,7 +258,7 @@
       transcriptEpoch++;ignoredFragment=cues[0]?.text||ignoredFragment;cues=[];active=-1;streamShown=false;selection=null;drag=null;draw(ad);
     }
     if(ad!==adWasShowing){
-      adWasShowing=ad;transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
+      adWasShowing=ad;resetListening();transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
       if(!youtube&&ad){
         const previous=streamMode==='fragment'?cues[0]?.text||'':'';
         resetStream();ignoredFragment=previous;cues=[];active=-1;draw(ad);
@@ -224,8 +270,23 @@
     const valid=liveContext({current,id,ad,fullscreen}),previousCues=cues;
     if(valid&&!youtube&&!playerVideo.seeking)syncStream();
     const time=playerVideo?.currentTime;
-    const index=valid?(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,time)):-1,
-      playing=valid?(streamMode==='fragment'?(streamShown?index:-1):(index>=0&&time<cues[index].end?index:-1)):-1;
+    let listeningDeadline;
+    if(listeningMode!=='off'){
+      const resetClock=['seeking','seeked','loadedmetadata','ended'].includes(reschedule?.type);
+      if(!valid||playerVideo.seeking||playerVideo.ended||streamMode==='fragment')resetListening();
+      else{
+        const sample=listening.sample(listeningPlan?.[listeningMode],time,!playerVideo.paused&&playerVideo.playbackRate>0,{resetClock,resume:reschedule?.type==='play'});
+        listeningHeld=sample.held??null;listeningDeadline=sample.deadline;
+        if(sample.pause!==undefined){
+          // Set the held row before pausing. The ensuing pause event must not
+          // move the panel to the next contiguous subtitle.
+          streams.playback(site,playerVideo,false).catch(()=>{resetListening();refresh();announce('Use the native player to pause.',true)});
+        }
+      }
+      listeningStatus(valid);
+    }else if(listeningNote?.textContent)listeningStatus(valid);
+    const index=valid?(listeningHeld!==null?heldListeningIndex():(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,time))):-1,
+      playing=valid?(streamMode==='fragment'?(streamShown?index:-1):(listeningHeld===null&&index>=0&&time<cues[index].end?index:-1)):-1;
     if(index!==active||previousCues!==cues){active=index;drag=null;selection=null;draw(ad)}
     else if(index<0&&line.textContent!==idleText(ad))draw(ad);
     const held=active>=0&&playing!==active;
@@ -234,12 +295,12 @@
     const heading=streamMode==='fragment'?(held?'Subtitle Mine · Previous live caption fragment':'Subtitle Mine · Live caption fragment'):
       (held?'Subtitle Mine · Previous subtitle':'Subtitle Mine');
     if(title.textContent!==heading)title.textContent=heading;
-    document.documentElement.classList.toggle('subtitle-mine-active',!panel.hidden&&playing>=0&&!cues[playing]?.nativeOnly);
+    document.documentElement.classList.toggle('subtitle-mine-active',!panel.hidden&&((playing>=0&&!cues[playing]?.nativeOnly)||(valid&&listeningHeld!==null&&active>=0&&!cues[active]?.nativeOnly)));
     const unavailable=!valid||!cues.length;
     const cannotSeek=unavailable||streamMode==='fragment'||site==='disney';
     for(const b of [previous,next,replay])if(b.disabled!==cannotSeek)b.disabled=cannotSeek;
     if(unavailable||playerVideo.paused||streamMode==='fragment')cancelBoundary();
-    else if(reschedule!==false)scheduleBoundary(index,playing,time);
+    else if(reschedule!==false)scheduleBoundary(index,playing,time,listeningDeadline);
     translation.update(false,translationState(valid));transcript?.update(false,transcriptState(valid));
   }
   function changeVideo(id){
@@ -282,8 +343,9 @@
   }
   function seek(step){
     if(!liveContext()||!cues.length||streamMode==='fragment'||site==='disney')return;
-    const index=DualSub.stepLine(cues,playerVideo.currentTime,step);
+    const index=listeningHeld!==null?Math.min(cues.length-1,Math.max(0,heldListeningIndex()+Math.sign(step))):DualSub.stepLine(cues,playerVideo.currentTime,step);
     if(index<0)return;
+    resetListening();
     if(!streams.seek(site,playerVideo,cues[index].start)){
       announce('Seek using the native player.',true);return;
     }
@@ -316,6 +378,7 @@
   }
   function transcriptSeek(cue){
     if(!transcriptState().canSeek||!cues.includes(cue))return;
+    resetListening();
     if(!streams.seek(site,playerVideo,cue.start)){announce('Seek using the native player.',true);return}
     playback(false);refresh();
   }
@@ -358,16 +421,25 @@
     captionSetting.title='Show native player captions as well as the mining panel';
     captionSetting.append(nativeCaptionControl,node('span','','Show native captions'));
     applyNativeCaptionPreference(showNativeCaptions);
+    const listeningSetting=node('label','sm-translation-option');
+    listeningControl=node('select');listeningControl.setAttribute('aria-label','Listening mode');
+    for(const [value,label] of [['off','Off'],['chunk','Pause after chunk'],['sentence','Pause after sentence']]){
+      const option=node('option','',label);option.value=value;listeningControl.append(option);
+    }
+    listeningControl.value=listeningMode;listeningControl.disabled=!listeningReady;
+    listeningControl.addEventListener('change',saveListeningMode);
+    listeningSetting.append(node('span','','Listening'),listeningControl);
     const controls=node('div','sm-head-controls');
     const translationElements=translation.build();
     transcript=SubtitleMineTranscript.create({getState:transcriptState,peek:translation.peek,mine:captureCue,seek:transcriptSeek,
       pause:()=>{if(busy||!liveContext())return false;streams.playback(site,playerVideo,false);return true},
       layout:layoutTranscript});
     const transcriptElements=transcript.build();
-    nav.append(previous,replay,next);controls.append(captionSetting,translationElements.controls,transcriptElements.toggle,nav);head.append(title,controls);
+    nav.append(previous,replay,next);controls.append(captionSetting,listeningSetting,translationElements.controls,transcriptElements.toggle,nav);head.append(title,controls);
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
     status=node('span','sm-status','Ready');status.setAttribute('role','status');
-    const foot=node('div','sm-foot');foot.append(node('span','','Click a word or drag a phrase · Space: play/pause'),status);
+    listeningNote=node('span','sm-listening-state');listeningNote.setAttribute('role','status');
+    const foot=node('div','sm-foot');foot.append(node('span','','Click a word or drag a phrase · Space: play/pause'),listeningNote,status);
     panel.append(head,line,translationElements.row,foot);draw();
     new ResizeObserver(layoutTranscript).observe(panel);
     line.addEventListener('pointerdown',e=>{
@@ -396,8 +468,9 @@
     const word=target?.closest('#subtitle-mine-bar .sm-word');
     if(word&&(e.code==='Enter'||e.code==='Space')){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)mine(+word.dataset.from,+word.dataset.to);return}
     if(e.code!=='Space'||target?.closest('input,textarea,select,button,[contenteditable]:not([contenteditable=false]),[role=button]'))return;
-    // Native YouTube handles Space elsewhere; only own panel focus is intercepted.
-    if(!panel.contains(target)&&!transcript?.contains(target))return;
+    // Native playback handles Space elsewhere, except when Listening mode
+    // is holding a completed unit. Never steal Space from editable controls.
+    if(!panel.contains(target)&&!transcript?.contains(target)&&(listeningHeld===null||!liveContext()))return;
     e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)playback();
   },true);
   function mount(){
@@ -431,7 +504,7 @@
       }
     }
     if(current!==playerVideo){
-      cancelBoundary();transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
+      cancelBoundary();resetListening();transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
       if(!youtube){resetStream();ignoredFragment=retiredCaption;cues=[];active=-1;draw()}
       if(panel)announce('Click a word or drag a phrase');
       if(!youtube&&playerVideo?.textTracks)for(const e of ['change','addtrack','removetrack'])playerVideo.textTracks.removeEventListener(e,schedule);
@@ -479,8 +552,8 @@
     const newKey=typeof d.trackKey==='string'&&d.trackKey.length<=600?d.trackKey:'';
     if(d.text===trackText&&language===d.lang&&sourceTrackKey===newKey)return;
     try{
-      const parsed=SubtitleMine.miningCues(DualSub.parseCaptions(d.text),d.lang);if(!parsed.length)return;
-      transcriptEpoch++;trackText=d.text;sourceTrackKey=newKey;cues=parsed;language=d.lang;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
+      const raw=DualSub.parseCaptions(d.text),parsed=SubtitleMine.miningCues(raw,d.lang);if(!parsed.length)return;
+      transcriptEpoch++;trackText=d.text;sourceTrackKey=newKey;cues=parsed;setListeningPlan(raw);language=d.lang;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
       if(captionTimer){clearTimeout(captionTimer);captionTimer=null}
       announce('Click a word or drag a phrase');if(panel)refresh();schedule();
     }catch{}
