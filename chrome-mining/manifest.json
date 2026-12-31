@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "Subtitle Mine for YouTube",
+  "version": "0.1.0",
+  "description": "Clickable original subtitles below YouTube videos, with local Vocabulary Capture handoff.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzC1Bc3tklJeJONPO9A8HSI71C1YVPVPziLJG7KOeNZRuZDlfYXzYl5juGoYDUxSeNG7mHo/0qYeX8nSJW3uhCCZDLWHAr1GoG7oGRDf3Os4dfVUhkeqeZueQA7ZyKTuGyOlw4pmpql7i97CMOHQJGNhvGyUDYiMkmmOrQqTHa7j3fD3XJMLAYP7UIsQFaINmcjpKSMDDVUZyILZg/7rid+FYEU9rjRwVZ4M6aWIDCeLxGcATc9kOkCA+RYSzAs0mU9Wif6nC+4E1YsR0BwPFINvkWxJG/L9TQshtbCSdjzdbijhJIZJEyP0/D2wqrST9Q8nxjIDDNZDfGn0wH/guXQIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Subtitle Mine — click words below a YouTube video"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "page/hook.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "data/captions.js",
+        "data/mining.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}
