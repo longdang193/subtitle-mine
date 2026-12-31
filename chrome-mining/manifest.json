@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Subtitle Mine for YouTube",
-  "version": "0.1.2",
-  "description": "Clickable original subtitles below YouTube videos, with local Vocabulary Capture handoff.",
+  "version": "0.2.0",
+  "description": "Clickable video subtitles with local Vocabulary Capture handoff for YouTube, Netflix, Disney+ and Tagesschau.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzC1Bc3tklJeJONPO9A8HSI71C1YVPVPziLJG7KOeNZRuZDlfYXzYl5juGoYDUxSeNG7mHo/0qYeX8nSJW3uhCCZDLWHAr1GoG7oGRDf3Os4dfVUhkeqeZueQA7ZyKTuGyOlw4pmpql7i97CMOHQJGNhvGyUDYiMkmmOrQqTHa7j3fD3XJMLAYP7UIsQFaINmcjpKSMDDVUZyILZg/7rid+FYEU9rjRwVZ4M6aWIDCeLxGcATc9kOkCA+RYSzAs0mU9Wif6nC+4E1YsR0BwPFINvkWxJG/L9TQshtbCSdjzdbijhJIZJEyP0/D2wqrST9Q8nxjIDDNZDfGn0wH/guXQIDAQAB",
   "permissions": [
     "nativeMessaging",
@@ -12,7 +12,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Subtitle Mine — click words below a YouTube video"
+    "default_title": "Subtitle Mine - click words in video captions"
   },
   "icons": {
     "16": "icons/icon16.png",
@@ -33,11 +33,28 @@
     },
     {
       "matches": [
-        "https://www.youtube.com/*"
+        "https://www.netflix.com/*",
+        "https://www.disneyplus.com/*"
+      ],
+      "js": [
+        "page/player-controls.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://www.netflix.com/*",
+        "https://www.disneyplus.com/*",
+        "https://www.tagesschau.de/*"
       ],
       "js": [
         "data/captions.js",
         "data/mining.js",
+        "data/sites.js",
+        "data/streams.js",
+        "data/tagesschau.js",
         "content.js"
       ],
       "css": [

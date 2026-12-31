@@ -1,12 +1,26 @@
 # Subtitle Mine for Chrome
-A small personal-use Chrome Manifest V3 extension for YouTube. The approved workflow shows original captions below the player; clicking a word or dragging a phrase pauses playback and sends the complete available source sentence, selected expression and exact range to the existing Windows AI Tools Vocabulary Capture window. Space resumes playback while the Subtitle Mine panel has focus. Editable fields and native YouTube shortcuts are left alone.
+A small personal-use Chrome Manifest V3 extension for YouTube, Netflix, Disney+ and Tagesschau. The same mining panel shows original captions below YouTube and Tagesschau players, or over the viewport-filling Netflix and Disney+ players; clicking a word or dragging a phrase pauses playback and sends the complete available source sentence, selected expression and exact range to the existing Windows AI Tools Vocabulary Capture window. Space resumes playback while the Subtitle Mine panel has focus. Editable fields and shortcuts outside the mining panel are left alone.
 
 Build: `node chrome-mining/build.js`. Load the resulting `build/chrome-mining` folder (the folder that directly contains `manifest.json`) via Chrome > Extensions > Developer mode > Load unpacked. To enable handoff, update and reload your existing AI Tools, then enable Chrome subtitle mining using its tray menu or Vocabulary Capture Settings. AI Tools maintains its own helper; no separate installer script (see the bridge README in ai-tools-ahk-src). The fixed public manifest key provides a stable extension ID; it is not a signing secret. Do not run both caption extensions simultaneously.
 
-Uses the existing Linami/Subtitle Mine original caption capture hook and parser, not a separate downloader. YouTube CC must be available; incomplete source is reviewed as actual cue text, never AI-generated punctuation. No API credentials, translation, Anki access, background network listener or external service. Click only opens a review window, not a paid provider call. Fullscreen uses ordinary YouTube captions. Synthetic tests do not establish live YouTube compatibility.
+### Site support
+
+| Site | Captions and playback |
+| --- | --- |
+| YouTube | Original downloaded timedtext already received by its player; full available sentence, caption seek controls. |
+| Netflix | A readable native TextTrack, or the rendered native caption fragment. Timed navigation uses Netflix’s own seek API only; fragment mode disables timeline controls. |
+| Disney+ | A readable native TextTrack, or the rendered native caption fragment. Uses the player’s pause/play controls; seeking is intentionally disabled because the media-element clock may differ from programme time. |
+| Tagesschau | The selected player's German EBU-TT-D XML declared in its page configuration, or available native text. No media retrieval. Timed navigation when a full track is available. |
+
+Enable the site's captions when required. For DOM-only live fragments, the panel explicitly identifies the fragment; missing previous or future words are never fabricated. Changing episodes or seeking invalidates stale captured fragments. No DRM access, video/audio recording, downloaded media, AI translation, external service, or new AHK installer. The extension requests only the four supported sites, and the native payload remains unchanged. The player's native captions stay available through the existing preference. YouTube full screen keeps its ordinary captions; a player using a bare video element in fullscreen may also need native captions. Netflix and Disney+ support is fixture-tested but not confirmed against a real signed-in account; player changes may require updates. Tagesschau's public subtitle XML was independently verified, although live playback compatibility is still unverified.
+
 
 ## Verification
 
 Run `node --test chrome-mining/test/*.test.js`. After building, `python chrome-mining/test/caption-timing.py` exercises timed caption transitions, mining through silence, and delayed CC in an isolated Chromium profile. For the offline Windows integration test, build first and run `python chrome-mining/test/integration-windows.py PATH_TO_AI_TOOLS_CHECKOUT` with Python Playwright, pywin32, Chromium and ffmpeg installed. It checks disabled and enabled startup, managed host compilation and warm reuse, uses an isolated AHK configuration and a synthetic caption/video fixture, temporarily registers the Chromium native host, and removes that registration afterwards. It uses a unique receiver title in isolated copies and refuses to overwrite an existing Chromium host registration. It also checks home-to-watch and watch-to-watch navigation without reloading the document. The real user settings and Anki collection are not used.
 
-The panel header has a **Show native captions** checkbox. It remembers your choice across tabs and reloads. Off preserves the previous behavior (hide the overlay only while the mining panel has an active caption); On lets YouTube render its native CC overlay normally. This does not change the player CC switch or stop clickable mining.
+The panel header has a **Show native captions** checkbox. It remembers your choice across tabs and reloads. Off preserves the previous behavior (hide the overlay only while the mining panel has an active caption); On lets the site render its native CC overlay normally. This does not change the player CC switch or stop clickable mining.
+
+Multi-site fixtures: after building, run `python chrome-mining/test/netflix-stream.py`, `python chrome-mining/test/disney-stream.py`, and `python chrome-mining/test/tagesschau-stream.py` with Playwright, Chromium and ffmpeg. They use synthetic silent media and intercept all page requests.
+
+Site adapter design and selectors were informed by [LinguaMiner](https://github.com/thecopybookhare-cmd/lingua-miner/tree/e5ea064d97736d45901109f63e64ed21f8dc4e21) (MIT); see the bundled third-party notices.

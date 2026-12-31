@@ -177,6 +177,31 @@ try:
    assert page.evaluate("window.originalDocument===document")
    assert not errors,errors
    print('PASS real Chromium unpacked extension, page caption hook, home -> watch -> second watch -> home SPA, word + phrase handoff to actual AHK, Space pause/resume',flush=True)
+   # Same actual background validation, native host and AHK receiver for
+   # the three additional origins. All caption and media data are synthetic.
+   stream_css='<style>video{width:800px;height:340px}.player-timedtext,timed-text-override-region{display:block;width:500px}</style>'
+   stream_html={
+    'https://www.netflix.com/watch/123456':stream_css+'<div class="watch-video"><video muted src="/fixture.mp4"></video><div class="player-timedtext">Ein Netflixwort.</div></div>',
+    'https://www.disneyplus.com/de-de/play/test-episode':stream_css+'<disney-web-player><video class="hive-video" muted src="/fixture.mp4"></video></disney-web-player><timed-text-override-region>Ein Disneywort.</timed-text-override-region><script>const p=document.querySelector("disney-web-player"),v=p.querySelector("video"); p.mediaPlayer={pause:()=>v.pause(),play:()=>v.play()};</script>',
+    'https://www.tagesschau.de/video/test.html':stream_css+'<div data-v-type="MediaPlayer"><video muted src="/fixture.mp4"></video></div><script>document.querySelector("[data-v-type]").setAttribute("data-v",JSON.stringify({mc:{subtitles:[{kind:"normal",languageCode:"de",sources:[{kind:"ebutt",url:"/video/untertitel-42.xml"}]}]}}))</script>'
+   }
+   for url,word in zip(stream_html,['Netflixwort','Disneywort','Tagesschauwort']):
+    other=context.new_page()
+    other.on('pageerror',lambda e: errors.append(str(e)))
+    def stream_route(r):
+     target=r.request.url
+     if target==url:r.fulfill(status=200,content_type='text/html',body='<!doctype html><meta charset=utf-8>'+stream_html[url])
+     elif target.endswith('/video/untertitel-42.xml'):r.fulfill(status=200,content_type='text/xml',body='<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:00:00.000" end="00:00:10.000">Ein Tagesschauwort.</p></div></body></tt>')
+     else:route(r)
+    other.route('**/*',stream_route)
+    other.goto(url)
+    other.get_by_role('button',name='Mine '+word,exact=True).click(timeout=15000)
+    other.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')",timeout=12000)
+    assert 'Ein '+word+'.' in controls(app.pid) and word in controls(app.pid),controls(app.pid)
+    assert other.evaluate("document.querySelector('video').paused")
+    print('PASS actual extension/native AHK handoff',url,flush=True)
+    other.close()
+   assert not errors,errors
   finally:context.close()
  # Reload the already-enabled application. The built helper should be reused.
  app.terminate();app.wait(timeout=5);app=None

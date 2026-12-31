@@ -1,23 +1,12 @@
-importScripts('data/mining.js');
-const youtubeOrigin='https://www.youtube.com';
-function youtubeUrl(value){
-  if(typeof value!=='string')return null;
-  try{
-    const url=new URL(value);
-    return url.origin===youtubeOrigin&&!url.username&&!url.password?url:null;
-  }catch{return null}
-}
+importScripts('data/mining.js','data/sites.js');
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
-  // sender.url is the original document URL, not necessarily the current URL
-  // after YouTube's History API navigation. Trust only our own top-level
-  // YouTube content script, which checks the current watch page before sending.
-  if(sender.id!==chrome.runtime.id||sender.frameId!==0||sender.origin!==youtubeOrigin||
-     !youtubeUrl(sender.url)||!sender.tab||!Number.isInteger(sender.tab.id)||
+  // The original document URL may precede a History API navigation. Trust
+  // our own top-level content script on an explicitly supported origin only.
+  const source=SubtitleMineSites.url(sender.url), watch=SubtitleMineSites.url(message?.watchUrl);
+  if(sender.id!==chrome.runtime.id||sender.frameId!==0||!source||
+     sender.origin!==source.origin||!watch||watch.origin!==source.origin||
+     !SubtitleMineSites.watchId(watch.href)||!sender.tab||!Number.isInteger(sender.tab.id)||
      (sender.documentLifecycle&&sender.documentLifecycle!=='active')){
-    reply({status:'invalid_context'});return;
-  }
-  const watch=youtubeUrl(message?.watchUrl);
-  if(!watch||watch.pathname!=='/watch'||!/^[-\w]{1,128}$/.test(watch.searchParams.get('v')||'')){
     reply({status:'invalid_context'});return;
   }
   // The native protocol stays exactly the original five-field payload.
