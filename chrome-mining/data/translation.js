@@ -19,6 +19,30 @@
       p.texts.every(t=>typeof t==='string'&&t.trim()&&t.length<=2000&&!t.includes('\0'))&&
       p.texts.reduce((n,t)=>n+t.length,0)<=6000;
   }
+  const onlineErrors=new Map([
+    ['busy','AI Tools is translating another batch.'],['not_running','Start or reload AI Tools.'],
+    ['bridge_missing','Enable or repair the AI Tools Chrome bridge.'],['rejected','Update AI Tools to support online translation.'],
+    ['invalid','Update AI Tools to support online translation.'],['invalid_context','Video context changed. Reload the page if retry fails.'],
+    ['unauthorized','Repair the AI Tools Chrome bridge authorization.'],['disabled','Online AI is disabled in extension settings.'],
+    ['cancelled','Online translation was cancelled in AI Tools.'],['provider_unavailable','Check the AI Tools provider settings and connection.'],
+    ['provider_auth','The AI provider rejected authorization. Check the API key or account access.'],
+    ['provider_rejected','The AI provider rejected the request. Check the configured model and settings.'],
+    ['provider_model','The AI provider could not find the configured endpoint or model.'],
+    ['provider_server_error','The AI provider is temporarily unavailable. Retry later.'],
+    ['provider_error','The AI provider returned an HTTP error. Check the provider connection.'],
+    ['provider_refused','The AI provider refused this translation.'],['rate_limited','Provider rate limit reached.'],
+    ['timeout','Online translation timed out.'],['response_too_large','Online translation response was too large.'],
+    ['invalid_response','The AI provider returned an unusable response. Retry the current caption.'],
+    ['empty_response','The AI provider returned no translated text. Retry the current caption.'],
+    ['response_truncated','The AI translation was truncated. Retry the current caption.'],
+    ['invalid_json','The AI did not return valid translation JSON. Retry the current caption.'],
+    ['translation_count_mismatch','The AI returned the wrong number of translations. Retry the current caption.'],
+    ['invalid_translation','The AI returned an empty or invalid translation. Retry the current caption.'],
+    ['unavailable','Online translation unavailable.']
+  ]);
+  const singleRetry=new Set(['response_too_large','invalid_response','empty_response','response_truncated','invalid_json','translation_count_mismatch','invalid_translation']);
+  const onlineErrorMessage=status=>onlineErrors.get(status)||'Online translation failed.';
+  const retrySingleCaption=status=>singleRetry.has(status);
   function batch(cues,index,has){
     const rows=[],first=cues[index];let size=0;
     for(const cue of cues.slice(index,index+8)){
@@ -99,5 +123,5 @@
     }
     return {run,cached,dispose,peek:(source,target,text)=>cache.get(JSON.stringify([source,target,text]))??null};
   }
-  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine};
+  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine,onlineErrorMessage,retrySingleCaption};
 })();

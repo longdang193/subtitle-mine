@@ -9,12 +9,12 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
     # Isolated fixture only: capture native envelope without launching user AHK.
     (ext/'background.js').write_text("""
     globalThis.received=[];
-    globalThis.onlineFail=false;
+    globalThis.onlineFail="";
     chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       received.push(message);
       if(message.payload.type==='translate'){
         const fail=onlineFail;
-        setTimeout(()=>reply(fail?{status:'provider_error'}:{status:'ok',texts:message.payload.texts.map(t=>'Online '+message.payload.target+': '+t)}),350);
+        setTimeout(()=>reply(fail?{status:fail}:{status:'ok',texts:message.payload.texts.map(t=>'Online '+message.payload.target+': '+t)}),350);
         return true;
       }
       reply({status:'ok'})
@@ -158,15 +158,33 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             choose(page.get_by_role('combobox',name='Translate to'),'fr')
             choose(page.get_by_role('combobox',name='Translate to'),'vi')
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online vi: Eine neue Antwort.'")
-            worker.evaluate('onlineFail=true')
+            worker.evaluate("onlineFail='provider_error'")
             choose(page.get_by_role('combobox',name='Translate to'),'es')
             page.get_by_role('button',name='Retry online AI',exact=True).wait_for()
+            assert page.locator('.sm-translation-text').inner_text()=='The AI provider returned an HTTP error. Check the provider connection.'
             failed=worker.evaluate("received.filter(m=>m.payload.type==='translate').length")
             seek(1.5);page.wait_for_timeout(600)
             assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==failed
-            worker.evaluate('onlineFail=false')
+            worker.evaluate("onlineFail=''")
             page.get_by_role('button',name='Retry online AI',exact=True).click()
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online es: Eine gute Frage.'")
+            # Wrong-count/JSON failures pause requests, give actionable status,
+            # and the next explicit Retry asks only for the current cue.
+            worker.evaluate("onlineFail='translation_count_mismatch'")
+            choose(page.get_by_role('combobox',name='Translate to'),'it')
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent.includes('wrong number of translations')")
+            assert worker.evaluate("received.at(-1).payload.texts")==['Eine gute Frage.','Eine neue Antwort.']
+            failed=worker.evaluate("received.filter(m=>m.payload.type==='translate').length")
+            page.wait_for_timeout(600)
+            assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==failed
+            worker.evaluate("onlineFail=''")
+            page.get_by_role('button',name='Retry online AI',exact=True).click()
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online it: Eine gute Frage.'")
+            assert worker.evaluate("received.at(-1).payload.texts")==['Eine gute Frage.']
+            assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==failed+1
+            seek(4.5)
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online it: Eine neue Antwort.'")
+
             choose(mode,'off')
             assert not row.is_visible()
             page.wait_for_function("document.querySelector('.sm-translation-line').hidden")

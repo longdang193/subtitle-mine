@@ -49,3 +49,14 @@ test('online batches only nearby, uncached unique cues within character and item
   assert.deepEqual(T.batch([{start:0,text:'a'},{start:40,text:'b'}],0,()=>false),['a']);
   assert.deepEqual(T.batch(Array.from({length:8},(_,i)=>({start:i,text:String(i).repeat(2000)})),0,()=>false).map(t=>t.length),[2000,2000,2000]);
 });
+
+
+test('online failures are categorical and output failures retry only the active caption',()=>{
+  const T=SubtitleMineTranslation;
+  for(const status of ['provider_error','provider_auth','provider_model','provider_rejected','provider_refused','provider_server_error','invalid_response','invalid_json','translation_count_mismatch','empty_response','response_truncated','invalid_translation','response_too_large','timeout','rate_limited'])
+    assert.notEqual(T.onlineErrorMessage(status),'Online translation failed.');
+  for(const status of ['invalid_response','invalid_json','translation_count_mismatch','empty_response','response_truncated','invalid_translation','response_too_large'])assert.equal(T.retrySingleCaption(status),true);
+  for(const status of ['provider_error','provider_auth','provider_refused','rate_limited','timeout','bridge_missing'])assert.equal(T.retrySingleCaption(status),false);
+  assert.equal(T.onlineErrorMessage('__proto__'),'Online translation failed.');
+  assert.equal(T.onlineErrorMessage('unexpected secret'),'Online translation failed.');
+});

@@ -18,11 +18,12 @@
       if(context!==onlineContext){onlineContext=context;onlineFailure='';onlineEpoch++}
       const text=s.cue.text,saved=onlineResult(s,lang,text);
       if(saved!==undefined){render(saved,'Online AI');return}
+      const retrySingle=retry&&T.retrySingleCaption(onlineFailure);
       if(retry)onlineFailure='';
-      if(onlineFailure){render(onlineFailure,'',true);return}
+      if(onlineFailure){render(T.onlineErrorMessage(onlineFailure),'',true);return}
       if(document.visibilityState!=='visible'){render('Online AI paused in background.');return}
       if(onlineBusy){render('Translating with online AI.');return}
-      const texts=T.batch(s.fragment?[s.cue]:s.cues,s.fragment?0:s.active,t=>onlineResult(s,lang,t)!==undefined);
+      const texts=retrySingle?[text]:T.batch(s.fragment?[s.cue]:s.cues,s.fragment?0:s.active,t=>onlineResult(s,lang,t)!==undefined);
       const targetLang=prefs.target,payload={type:'translate',source:lang,target:targetLang,texts};
       if(!T.validOnline(payload)){render('Caption exceeds the online translation limit.');return}
       onlineBusy=true;const epoch=onlineEpoch, keys=texts.map(t=>onlineKey(s,lang,t));
@@ -38,13 +39,9 @@
             if(onlineCache.size>256)onlineCache.delete(onlineCache.keys().next().value);
           });
         }else{
-          const errors={busy:'AI Tools is translating another batch.',not_running:'Start or reload AI Tools.',
-            bridge_missing:'Enable or repair the AI Tools Chrome bridge.',rejected:'Update AI Tools to support online translation.',
-            invalid:'Update AI Tools to support online translation.',provider_unavailable:'Configure the AI Tools provider.',
-            rate_limited:'Provider rate limit reached.',timeout:'Online translation timed out.',response_too_large:'Online translation response was too large.'};
-          onlineFailure=errors[answer?.status]||'Online translation failed.';
+          onlineFailure=answer?.status==='ok'?'invalid_response':(typeof answer?.status==='string'&&answer.status?answer.status:'unavailable');
         }
-      }).catch(()=>{const current=getState();if(epoch===onlineEpoch&&current.id===s.id&&current.sourceKey===s.sourceKey&&current.valid)onlineFailure='Online translation unavailable.'}).finally(()=>{onlineBusy=false;update()});
+      }).catch(()=>{const current=getState();if(epoch===onlineEpoch&&current.id===s.id&&current.sourceKey===s.sourceKey&&current.valid)onlineFailure='unavailable'}).finally(()=>{onlineBusy=false;update()});
     }
     document.addEventListener('visibilitychange',()=>update());
     const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
