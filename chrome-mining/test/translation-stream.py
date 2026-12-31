@@ -46,9 +46,11 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
     data=video.read_bytes()
     original={'events':[{'tStartMs':1000,'dDurationMs':2000,'segs':[{'utf8':'Eine gute Frage.'}]},{'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'Eine neue Antwort.'}]}]}
     english={'events':[{'tStartMs':1000,'dDurationMs':2000,'segs':[{'utf8':'A good question.'}]},{'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'A new answer.'}]}]}
+    french={'events':[{'tStartMs':1000,'dDurationMs':2000,'segs':[{'utf8':'Une bonne question.'}]},{'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'Une nouvelle réponse.'}]}]}
+    italian={'events':[{'tStartMs':1000,'dDurationMs':2000,'segs':[{'utf8':'Una buona domanda.'}]},{'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'Una nuova risposta.'}]}]}
     html="""<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:700px}</style>
     <div id=player><div id=movie_player><video muted src='/fixture.mp4'></video><button class=ytp-subtitles-button aria-pressed=true>CC</button></div></div><div id=below></div>"""
-    counts={'site':0}
+    counts={'site':0};site_targets=[]
     with sync_playwright() as pw:
         context=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1000,'height':768})
         try:
@@ -67,8 +69,13 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
                 elif '/api/timedtext?' in url:
                     if 'tlang=' in url:
                         counts['site']+=1
-                        if 'tlang=en' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(english))
+                        from urllib.parse import parse_qs,urlsplit
+                        lang=parse_qs(urlsplit(url).query)['tlang'][0]
+                        site_targets.append(lang)
+                        found={'en':english,'fr':french,'it':italian}.get(lang)
+                        if found:r.fulfill(status=200,content_type='application/json',body=json.dumps(found))
                         else:r.fulfill(status=404,body='')
+                    elif 'lang=en' in url:r.fulfill(status=503,body='')
                     else:r.fulfill(status=200,content_type='application/json',body=json.dumps(original))
                 elif '/watch/' in url:
                     r.fulfill(status=200,content_type='text/html',body=html.replace('id=movie_player','class=watch-video').replace("<button class=ytp-subtitles-button aria-pressed=true>CC</button>","<div class=player-timedtext style='width:400px'>Eine fremde Sprache.</div>"))
@@ -76,7 +83,9 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             page.route('**/*',route)
             page.goto('https://www.youtube.com/watch?v=fixture1')
             page.wait_for_selector('#subtitle-mine-bar')
-            page.evaluate("fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3')")
+            # A later original request fails while the earlier usable German
+            # track is pending. With translation Off it must still be displayed.
+            page.evaluate("Promise.all([fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3'),fetch('/api/timedtext?v=fixture1&lang=en&fmt=json3')]).then(rs=>rs.map(r=>r.status))")
             page.wait_for_function("document.querySelector('video').readyState>=2")
             def seek(t):page.evaluate("(t)=>document.querySelector('video').currentTime=t",t)
             seek(1.5)
@@ -159,6 +168,22 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             page.wait_for_selector('#subtitle-mine-bar')
             page.wait_for_function("document.querySelector('.sm-translation-controls select').value==='off'")
             assert not page.locator('.sm-translation-line').is_visible()
+            # A two-track cache in both isolated and MAIN worlds must allow
+            # re-fetching an evicted success; ordinary replay must not refetch.
+            page.evaluate("Promise.all([new Promise(resolve=>{const xhr=new XMLHttpRequest();xhr.open('GET','/api/timedtext?v=fixture1&lang=de&fmt=json3');xhr.onload=()=>resolve(xhr.status);xhr.send()}),fetch('/api/timedtext?v=fixture1&lang=en&fmt=json3')])")
+            page.wait_for_function("document.querySelector('video').readyState>=2")
+            seek(1.5)
+            page.get_by_role('button',name='Mine gute',exact=True).wait_for()
+            target=page.get_by_role('combobox',name='Translate to')
+            choose(page.get_by_role('combobox',name='Translation',exact=True),'site')
+            before=len(site_targets)
+            for lang,text in [('en','A good question.'),('fr','Une bonne question.'),('it','Una buona domanda.'),('en','A good question.')]:
+                choose(target,lang)
+                page.wait_for_function("(text)=>document.querySelector('.sm-translation-text').textContent===text",arg=text)
+            assert [lang for lang in site_targets[before:] if lang in ('en','fr','it')]==['en','fr','it','en']
+            seek(4.5)
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='A new answer.'")
+            assert [lang for lang in site_targets[before:] if lang in ('en','fr','it')]==['en','fr','it','en']
             # DOM-only streams have no reliable source metadata. Prompt for
             # an explicit fallback language rather than guessing from UI locale.
             page.goto('https://www.netflix.com/watch/123456')
@@ -170,5 +195,5 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             page.get_by_role('button',name='Prepare local AI',exact=True).click()
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine fremde Sprache.'")
             assert not errors,errors
-            print('PASS translation actual unpacked Chromium: default off, native site track, exact original payload, held gap, one request, opt-in local setup, cached replay, persisted setting and DOM source fallback')
+            print('PASS translation actual unpacked Chromium: default off, native site track, exact original payload, held gap, one request, opt-in local setup, cached replay, evicted target refetch, concurrent original fallback, persisted setting and DOM source fallback')
         finally:context.close()

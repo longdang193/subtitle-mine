@@ -38,7 +38,7 @@
           const errors={busy:'AI Tools is translating another batch.',not_running:'Start or reload AI Tools.',
             bridge_missing:'Enable or repair the AI Tools Chrome bridge.',rejected:'Update AI Tools to support online translation.',
             invalid:'Update AI Tools to support online translation.',provider_unavailable:'Configure the AI Tools provider.',
-            rate_limited:'Provider rate limit reached.',timeout:'Online translation timed out.'};
+            rate_limited:'Provider rate limit reached.',timeout:'Online translation timed out.',response_too_large:'Online translation response was too large.'};
           onlineFailure=errors[answer?.status]||'Online translation failed.';
         }
       }).catch(()=>{if(epoch===onlineEpoch)onlineFailure='Online translation unavailable.'}).finally(()=>{onlineBusy=false;update()});
@@ -63,6 +63,10 @@
     function apply(value){
       const next=T.settings(value);
       if(next.mode!==prefs.mode||next.target!==prefs.target||next.source!==prefs.source){
+        if(['auto','site'].includes(prefs.mode)&&(next.target!==prefs.target||!['auto','site'].includes(next.mode))){
+          const s=getState();
+          if(s.site==='youtube'&&s.sourceKey)window.postMessage({dualsub:'subtitle-mine-translation-cancel',videoId:s.id,trackKey:s.sourceKey},location.origin);
+        }
         lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';
         if(next.mode==='off'||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
       }
@@ -115,7 +119,7 @@
       if(s.fragment||!s.video)return '';
       if(s.site==='youtube'){
         const requestKey=trackKey(s),found=trackBuffer.get(requestKey);
-        if(found)return T.aligned(found,s.cue);
+        if(found){siteRequests.delete(requestKey);return T.aligned(found,s.cue)}
         if(s.sourceKey&&!siteRequests.has(requestKey)){
           if(siteRequests.size>=8)siteRequests.delete(siteRequests.keys().next().value);
           siteRequests.set(requestKey,performance.now()+3500);
@@ -141,20 +145,28 @@
     }
     window.addEventListener('message',e=>{
       const d=e.data,s=getState();
-      if(!['auto','site'].includes(prefs.mode)||e.source!==window||e.origin!==location.origin||s.site!=='youtube'||d?.videoId!==s.id||
-        !T.code(d?.target)||typeof d.trackKey!=='string'||d.trackKey.length>600)return;
+      if(!['translation-unavailable','translation-deferred','translated-track'].includes(d?.dualsub)||e.source!==window||e.origin!==location.origin||s.site!=='youtube'||d?.videoId!==s.id||
+        !T.code(d?.target)||typeof d.trackKey!=='string'||d.trackKey.length>600||d.trackKey!==s.sourceKey)return;
       const k=JSON.stringify([d.videoId,d.trackKey,T.code(d.target)]);
+      // A requested result may finish after switching mode. Retain the
+      // bounded result, but never start a request just because a mode is off.
+      if(!['auto','site'].includes(prefs.mode)&&!siteRequests.has(k))return;
+      if(d.dualsub==='translation-deferred'){
+        siteRequests.delete(k);update();return;
+      }
       if(siteRequests.size>=8&&!siteRequests.has(k))siteRequests.delete(siteRequests.keys().next().value);
       if(d.dualsub==='translation-unavailable'){
-        siteRequests.set(k,'unavailable');update();return;
+        if(!trackBuffer.has(k))siteRequests.set(k,'unavailable');update();return;
       }
       if(d.dualsub!=='translated-track'||typeof d.text!=='string'||d.text.length>8*1024*1024)return;
       try{
         const rows=DualSub.parseCaptions(d.text);
         if(rows.length&&rows.length<=20000){
           trackBuffer.set(k,rows);
-          if(trackBuffer.size>2)trackBuffer.delete(trackBuffer.keys().next().value);
-          siteRequests.set(k,'ready');
+          if(trackBuffer.size>2){const evicted=trackBuffer.keys().next().value;trackBuffer.delete(evicted);siteRequests.delete(evicted)}
+          // Successful state belongs to the bounded track cache, never to the
+          // pending/failure table: eviction must allow a new request.
+          siteRequests.delete(k);
         }else siteRequests.set(k,'unavailable');
       }catch{siteRequests.set(k,'unavailable')}
       update();
