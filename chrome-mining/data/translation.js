@@ -29,13 +29,15 @@
     }
     return rows;
   }
+  const endIndex=new WeakMap();
   function aligned(rows,cue){
     if(!cue||!Number.isFinite(cue.start)||!Number.isFinite(cue.end)||cue.end<=cue.start||!rows?.length)return '';
     // Search near the cue by start time; caption parsers provide ordered rows.
+    let ends=endIndex.get(rows);
+    if(!ends){let last=-Infinity;ends=rows.map(row=>last=Math.max(last,row.end));endIndex.set(rows,ends)}
     let lo=0,hi=rows.length;
-    while(lo<hi){const mid=(lo+hi)>>1;if(rows[mid].start<cue.start)lo=mid+1;else hi=mid}
-    let first=lo;
-    while(first>0&&rows[first-1].end>cue.start)first--;
+    while(lo<hi){const mid=(lo+hi)>>1;if(ends[mid]<=cue.start)lo=mid+1;else hi=mid}
+    const first=lo;
     const parts=[], duration=cue.end-cue.start;
     let coverage=0;
     for(let i=first;i<rows.length&&rows[i].start<cue.end;i++){

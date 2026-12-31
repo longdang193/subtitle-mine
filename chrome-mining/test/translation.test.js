@@ -39,3 +39,13 @@ test('disposing while local translation runs rejects stale output',async()=>{
   assert.equal((await promise).state,'cancelled');
   assert.equal(e.cached('de','en','Hallo'),null);
 });
+test('long earlier overlapping site cue is not erased by intervening short cue',()=>{
+  const rows=[{start:0,end:10,text:'Still speaking'},{start:1,end:2,text:'Already ended'},{start:4,end:7,text:'Second speaker'}];
+  assert.equal(T.aligned(rows,{start:5,end:6}),'Still speaking Second speaker');
+});
+test('online batches only nearby, uncached unique cues within character and item caps',()=>{
+  const rows=Array.from({length:10},(_,i)=>({start:i*2,text:'caption '+i}));
+  assert.deepEqual(T.batch(rows,0,t=>t==='caption 1'),['caption 0','caption 2','caption 3','caption 4','caption 5','caption 6','caption 7']);
+  assert.deepEqual(T.batch([{start:0,text:'a'},{start:40,text:'b'}],0,()=>false),['a']);
+  assert.deepEqual(T.batch(Array.from({length:8},(_,i)=>({start:i,text:String(i).repeat(2000)})),0,()=>false).map(t=>t.length),[2000,2000,2000]);
+});
