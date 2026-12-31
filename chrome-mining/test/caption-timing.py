@@ -122,4 +122,3 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             assert not errors,errors
             print('PASS actual extension: late CC, timed split, held caption, exact word/phrase envelope, Space, reverse seek, paused ad, SPA and old-track invalidation, manual CC off')
         finally:context.close()
-
