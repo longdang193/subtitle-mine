@@ -193,6 +193,19 @@ with tempfile.TemporaryDirectory(prefix="subtitle-netflix-") as tmp:
             page.wait_for_function("document.querySelectorAll('.sm-word').length===0")
             page.wait_for_timeout(300)
             assert not page.locator(".sm-word").count()
+            # Reuse the same video element and its old native TextTrack after
+            # loadedmetadata. No old track can be mined under the new URL.
+            page.evaluate("v.src='/fixture.mp4?reload=1';v.load()")
+            page.wait_for_function("v.readyState>=2")
+            page.evaluate("fixtureSeek(3.2)")
+            page.wait_for_timeout(300)
+            assert not page.locator(".sm-word").count()
+            page.evaluate("v.textTracks[0].mode='disabled';window.fresh=v.addTextTrack('subtitles','Deutsch','de');fresh.mode='showing';fresh.addCue(new VTTCue(1,8,'Neuer Titel.'));fresh.addCue(new VTTCue(3,5,'Zweite Stimme.'))")
+            page.get_by_role("button",name="Mine Stimme",exact=True).wait_for()
+            assert "Neuer Titel." in line.inner_text() and "Zweite Stimme." in line.inner_text()
+            page.evaluate("fixtureSeek(6)")
+            page.get_by_role("button",name="Mine Titel",exact=True).wait_for()
+            assert "Zweite Stimme" not in line.inner_text()
             assert not errors,errors
             print("PASS Netflix Chromium: DOM fragment, exact capture, native preference, Space, stale seek and route/video reset, complete TextTrack sentence, safe session seek and unavailable API fallback")
         finally:

@@ -14,6 +14,18 @@
   const video=()=>streams.video(site,playerVideo);
   let streamMode='none', streamShown=false, ignoredFragment='', streamTrack=null, streamTrackLength=-1, streamTrackFirst=null, streamTrackLast=null;
   let retiredVideo=null, retiredSrc='', retiredRoute=null, retiredCaption='', retiredLoad=false;
+  const retiredTracks=new WeakMap();
+  function retireTracks(v){
+    for(const track of v?.textTracks||[])if(!retiredTracks.has(track))retiredTracks.set(track,new Set(track.cues||[]));
+  }
+  function validTrack(track){
+    if(!track)return false;
+    const old=retiredTracks.get(track);
+    if(!old)return true;
+    const list=track.cues;
+    if(!list?.length||!old.size||[...list].some(cue=>old.has(cue)))return false;
+    retiredTracks.delete(track);return true;
+  }
   let captionObserver=null, observedCaptionRoots=[], observedTextTrack=null;
   let tagSourceKey=null, tagAbort=null, tagRows=null, tagMetadata=null, tagSource=null, streamObserver=null, streamError=false, badgeObserver=null, observedBadge=null;
   function resetStream(){
@@ -23,7 +35,7 @@
     streamTrackFirst=null;streamTrackLast=null;streamError=false;
   }
   function replaceStreamCues(raw,lang,mode){
-    cues=mode==='fragment'?raw:SubtitleMine.miningCues(raw,lang);
+    cues=mode==='fragment'?raw:streams.timeline(raw,lang);
     language=lang;streamMode=mode;active=-1;drag=null;selection=null;
     draw();
   }
@@ -60,6 +72,10 @@
         if(streamMode!=='tagesschau')replaceStreamCues(tagRows,source?.lang||'de','tagesschau');
         return;
       }
+    }
+    if(nativeTrack&&!validTrack(nativeTrack)){
+      if(streamMode!=='none')replaceStreamCues([], '', 'none');
+      streamShown=false;return;
     }
     const list=nativeTrack?.cues;
     if(list?.length){
@@ -143,7 +159,7 @@
   function draw(){
     if(!line)return;
     const cue=cues[active];line.replaceChildren();
-    if(!cue){line.textContent=idleText();return}
+    if(!cue||cue.nativeOnly){line.textContent=cue?.nativeOnly?'Overlapping captions: use the native player captions.':idleText();return}
     for(const word of SubtitleMine.words(cue.text,language)){
       if(!word.word){line.append(document.createTextNode(word.text));continue}
       const span=node('span','sm-word',word.text);
@@ -196,7 +212,7 @@
     const heading=streamMode==='fragment'?(held?'Subtitle Mine · Previous live caption fragment':'Subtitle Mine · Live caption fragment'):
       (held?'Subtitle Mine · Previous subtitle':'Subtitle Mine');
     if(title.textContent!==heading)title.textContent=heading;
-    document.documentElement.classList.toggle('subtitle-mine-active',!panel.hidden&&playing>=0);
+    document.documentElement.classList.toggle('subtitle-mine-active',!panel.hidden&&playing>=0&&!cues[playing]?.nativeOnly);
     const unavailable=!valid||!cues.length;
     const cannotSeek=unavailable||streamMode==='fragment'||site==='disney';
     previous.disabled=cannotSeek;next.disabled=cannotSeek;replay.disabled=cannotSeek;
@@ -207,7 +223,7 @@
   function changeVideo(id){
     if(id===videoId)return;
     if(!youtube&&playerVideo&&videoId){
-      retiredVideo=playerVideo;retiredSrc=playerVideo.currentSrc;retiredRoute=videoId;
+      retiredVideo=playerVideo;retireTracks(playerVideo);retiredSrc=playerVideo.currentSrc;retiredRoute=videoId;
       retiredCaption=streamMode==='fragment'?cues[0]?.text||'':'';
       retiredLoad=false;
     }
@@ -405,6 +421,9 @@
     // Wait for a different video or a real media lifecycle on the reused one.
     for(const event of ['emptied','loadstart'])document.addEventListener(event,e=>{
       if(e.target===retiredVideo&&watchId()!==retiredRoute)retiredLoad=true;
+      else if(e.target===playerVideo&&e.target!==retiredVideo){
+        retireTracks(playerVideo);resetStream();cues=[];active=-1;requestGeneration++;busy=false;drag=null;selection=null;draw();
+      }
     },true);
     document.addEventListener('loadedmetadata',e=>{
       if(e.target===retiredVideo&&retiredLoad&&watchId()===videoId){

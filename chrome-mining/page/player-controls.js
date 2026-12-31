@@ -3,15 +3,19 @@
   const netflix=location.origin==='https://www.netflix.com';
   const disney=location.origin==='https://www.disneyplus.com';
   if(!netflix&&!disney)return;
-  function player(){
+  function player(eventVideo){
     try{
       if(netflix){
         const vp=window.netflix.appContext.state.playerApp.getAPI().videoPlayer;
         const ids=vp.getAllPlayerSessionIds()||[];
         return ids.length?vp.getVideoPlayerBySessionId(ids.at(-1)):null;
       }
-      const all=[...document.querySelectorAll('disney-web-player video')].filter(v=>v.readyState>0);
-      const video=all.find(v=>v.classList.contains('hive-video'))||all.find(v=>!v.paused)||all[0];
+      const all=[...document.querySelectorAll('disney-web-player video')].filter(v=>{
+        const r=v.getBoundingClientRect();
+        return v.readyState>0&&r.width>0&&r.height>0&&getComputedStyle(v).visibility==='visible'&&
+          !v.closest('[hidden],[aria-hidden="true"]');
+      });
+      const video=all.includes(eventVideo)?eventVideo:null;
       return video?.closest('disney-web-player')?.mediaPlayer||null;
     }catch{return null}
   }
@@ -20,7 +24,7 @@
     const eligible=netflix?/^\/watch\/\d+\/?$/.test(location.pathname):
       /^\/(?:[a-z]{2,3}(?:-[a-z0-9]{2,4})?\/)?(?:play|video)\/[-\w]+\/?$/i.test(location.pathname);
     if(!eligible)return;
-    const p=player();
+    const p=player(event.target);
     if(!p)return;
     try{
       let pending;
