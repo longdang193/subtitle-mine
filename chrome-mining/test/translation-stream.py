@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
           counters.translate++;document.documentElement.dataset.aiCalls=counters.translate;
           await new Promise(r=>setTimeout(r,120));
           return 'AI '+options.targetLanguage+': '+text;
-        },destroy:()=>{counters.destroy++}};
+        },destroy:()=>{counters.destroy++;document.documentElement.dataset.aiDestroy=counters.destroy}};
       }
     };
     """,encoding='utf-8')
@@ -127,6 +127,12 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             seek(1.5)
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine gute Frage.'")
             seek(4.5)
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine neue Antwort.'")
+            assert page.evaluate('document.documentElement.dataset.aiCalls')=='2'
+            destroyed=int(page.evaluate("document.documentElement.dataset.aiDestroy||'0'"))
+            choose(mode,'site')
+            page.wait_for_function("(n)=>Number(document.documentElement.dataset.aiDestroy)===n+1",arg=destroyed)
+            choose(mode,'local')
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine neue Antwort.'")
             assert page.evaluate('document.documentElement.dataset.aiCalls')=='2'
             # A new language starts a local operation. Switch to an available

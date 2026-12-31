@@ -7,11 +7,19 @@
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
-  const translation=SubtitleMineTranslationUI.create(()=>({
-    site,id:watchId(),sourceKey:youtube?sourceTrackKey:String(streamRevision),language,cue:cues[active],cues,active,validTrack,fragment:streamMode==='fragment',
-    video:playerVideo,valid:!!panel&&!panel.hidden&&!!liveContext()
-  }),()=>transcript?.translationChanged());
-  const watchId=()=>SubtitleMineSites.watchId(location.href);
+  const translation=SubtitleMineTranslationUI.create(translationState,()=>transcript?.translationChanged());
+  function translationState(live){
+    return {site,id:watchId(),sourceKey:youtube?sourceTrackKey:String(streamRevision),language,cue:cues[active],cues,active,validTrack,
+      fragment:streamMode==='fragment',video:playerVideo,valid:!!panel&&!panel.hidden&&(live===undefined?!!liveContext():live)};
+  }
+  let lastWatchUrl, lastWatchId;
+  // URL parsing is expensive on mutation/timeupdate hot paths; compare
+  // the exact live href first, including query/hash changes.
+  const watchId=()=>{
+    const href=location.href;
+    if(href!==lastWatchUrl){lastWatchUrl=href;lastWatchId=SubtitleMineSites.watchId(href)}
+    return lastWatchId;
+  };
   const video=()=>streams.video(site,playerVideo);
   let streamMode='none', streamShown=false, ignoredFragment='', streamTrack=null, streamTrackLength=-1, streamTrackFirst=null, streamTrackLast=null;
   let retiredVideo=null, retiredSrc='', retiredRoute=null, retiredCaption='', retiredLoad=false;
@@ -24,7 +32,8 @@
     const old=retiredTracks.get(track);
     if(!old)return true;
     const list=track.cues;
-    if(!list?.length||!old.size||[...list].some(cue=>old.has(cue)))return false;
+    if(!list?.length||!old.size)return false;
+    for(const cue of list)if(old.has(cue))return false;
     retiredTracks.delete(track);return true;
   }
   let captionObserver=null, observedCaptionRoots=[], observedTextTrack=null;
@@ -40,7 +49,7 @@
     if(mode!==streamMode||lang!==language){streamRevision++;transcriptEpoch++}
     cues=mode==='fragment'?raw:streams.timeline(raw,lang);
     language=lang;streamMode=mode;active=-1;drag=null;selection=null;
-    draw();
+    // syncStream runs only inside refresh; render the final current cue once.
   }
   function syncStream(){
     if(youtube||!playerVideo)return;
@@ -147,24 +156,29 @@
     }
   }
   const adShowing=()=>streams.ad(site,observedPlayer);
-  function liveContext(){
-    return playerVideo?.isConnected&&playerVideo===video()&&videoId===watchId()&&videoId&&(youtube||(playerVideo!==retiredVideo&&playerVideo.readyState>0))&&!adShowing()&&(!document.fullscreenElement||(!youtube&&document.fullscreenElement!==playerVideo));
+  // A refresh is synchronous: resolve the player, route, ad and fullscreen
+  // once. Independent user/event callbacks still obtain a fresh live check.
+  function liveContext(snapshot=null){
+    if(!playerVideo?.isConnected||!videoId||playerVideo!==(snapshot?snapshot.current:video())||videoId!==(snapshot?snapshot.id:watchId()))return false;
+    const fullscreen=snapshot?snapshot.fullscreen:document.fullscreenElement;
+    return (youtube||(playerVideo!==retiredVideo&&playerVideo.readyState>0))&&
+      !(snapshot?snapshot.ad:adShowing())&&(!fullscreen||(!youtube&&fullscreen!==playerVideo));
   }
-  function displayedCaption(){
-    return liveContext()?(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,playerVideo.currentTime)):-1;
+  function displayedCaption(live=liveContext()){
+    return live?(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,playerVideo.currentTime)):-1;
   }
-  function idleText(){
-    if(adShowing())return 'Captions resume after the ad.';
+  function idleText(ad=adShowing()){
+    if(ad)return 'Captions resume after the ad.';
     if(!youtube&&retiredVideo===playerVideo)return 'Waiting for the new video and its captions.';
     if(youtube)return cues.length?'Captions ready. Waiting for the first subtitle.':'Waiting for YouTube captions.';
     if(cues.length)return 'Captions ready. Waiting for the first subtitle.';
     if(streamError)return 'Subtitle track unavailable. Enable captions in the player.';
     return 'Enable captions in the player, then play to load subtitles.';
   }
-  function draw(){
+  function draw(ad){
     if(!line)return;
     const cue=cues[active];line.replaceChildren();
-    if(!cue||cue.nativeOnly){line.textContent=cue?.nativeOnly?'Overlapping captions: use the native player captions.':idleText();return}
+    if(!cue||cue.nativeOnly){line.textContent=cue?.nativeOnly?'Overlapping captions: use the native player captions.':idleText(ad);return}
     for(const word of SubtitleMine.words(cue.text,language)){
       if(!word.word){line.append(document.createTextNode(word.text));continue}
       const span=node('span','sm-word',word.text);
@@ -192,26 +206,28 @@
   }
   function refresh(reschedule=true){
     if(!panel)return;
-    if(!youtube&&video()!==playerVideo)schedule();
+    const current=video(),id=watchId(),ad=adShowing(),fullscreen=document.fullscreenElement;
+    if(!youtube&&current!==playerVideo)schedule();
     if(!youtube&&reschedule?.type==='seeking'&&streamMode==='fragment'){
-      transcriptEpoch++;ignoredFragment=cues[0]?.text||ignoredFragment;cues=[];active=-1;streamShown=false;selection=null;drag=null;draw();
+      transcriptEpoch++;ignoredFragment=cues[0]?.text||ignoredFragment;cues=[];active=-1;streamShown=false;selection=null;drag=null;draw(ad);
     }
-    const fullscreen=!!document.fullscreenElement, ad=adShowing();
     if(ad!==adWasShowing){
       adWasShowing=ad;transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
       if(!youtube&&ad){
         const previous=streamMode==='fragment'?cues[0]?.text||'':'';
-        resetStream();ignoredFragment=previous;cues=[];active=-1;draw();
+        resetStream();ignoredFragment=previous;cues=[];active=-1;draw(ad);
       }
       announce('Click a word or drag a phrase');
     }
-    panel.hidden=(fullscreen&&(youtube||document.fullscreenElement===playerVideo))||!watchId()||!playerVideo;
-    const valid=liveContext(), time=playerVideo?.currentTime;
+    const hidden=!!(fullscreen&&(youtube||fullscreen===playerVideo))||!id||!playerVideo;
+    if(panel.hidden!==hidden)panel.hidden=hidden;
+    const valid=liveContext({current,id,ad,fullscreen}),previousCues=cues;
     if(valid&&!youtube&&!playerVideo.seeking)syncStream();
-    const index=valid?displayedCaption():-1,
-      playing=valid?(streamMode==='fragment'?(streamShown?index:-1):DualSub.activeLine(cues,time)):-1;
-    if(index!==active){active=index;drag=null;selection=null;draw()}
-    else if(index<0&&line.textContent!==idleText())draw();
+    const time=playerVideo?.currentTime;
+    const index=valid?(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,time)):-1,
+      playing=valid?(streamMode==='fragment'?(streamShown?index:-1):(index>=0&&time<cues[index].end?index:-1)):-1;
+    if(index!==active||previousCues!==cues){active=index;drag=null;selection=null;draw(ad)}
+    else if(index<0&&line.textContent!==idleText(ad))draw(ad);
     const held=active>=0&&playing!==active;
     const label=held?'Previous clickable subtitle':'Clickable subtitle';
     if(line.getAttribute('aria-label')!==label)line.setAttribute('aria-label',label);
@@ -221,10 +237,10 @@
     document.documentElement.classList.toggle('subtitle-mine-active',!panel.hidden&&playing>=0&&!cues[playing]?.nativeOnly);
     const unavailable=!valid||!cues.length;
     const cannotSeek=unavailable||streamMode==='fragment'||site==='disney';
-    previous.disabled=cannotSeek;next.disabled=cannotSeek;replay.disabled=cannotSeek;
+    for(const b of [previous,next,replay])if(b.disabled!==cannotSeek)b.disabled=cannotSeek;
     if(unavailable||playerVideo.paused||streamMode==='fragment')cancelBoundary();
     else if(reschedule!==false)scheduleBoundary(index,playing,time);
-    translation.update();transcript?.update(false,transcriptState(valid));
+    translation.update(false,translationState(valid));transcript?.update(false,transcriptState(valid));
   }
   function changeVideo(id){
     if(id===videoId)return;
@@ -239,7 +255,7 @@
     if(captionTimer){clearTimeout(captionTimer);captionTimer=null}
   }
   function tryCC(){
-    if(!youtube||captionTimer||!liveContext()||cues.length||ccAttempt>=2||ccUserTouched)return;
+    if(!youtube||captionTimer||cues.length||ccAttempt>=2||ccUserTouched||!liveContext())return;
     if(!ccDeadline)ccDeadline=performance.now()+8000;
     const cc=document.querySelector('#movie_player .ytp-subtitles-button');
     if(ccAttempt===0&&cc&&!cc.disabled&&cc.getAttribute('aria-disabled')!=='true'){
@@ -456,8 +472,9 @@
   function schedule(){if(!queued){queued=true;requestAnimationFrame(mount)}}
   window.addEventListener('resize',schedule);
   window.addEventListener('message',e=>{
-    const d=e.data,id=watchId();if(!youtube||e.source!==window||e.origin!==location.origin||!id||d?.dualsub!=='track'||d.videoId!==id||
+    const d=e.data;if(!youtube||e.source!==window||e.origin!==location.origin||d?.dualsub!=='track'||
        typeof d.text!=='string'||d.text.length>8*1024*1024||typeof d.lang!=='string'||d.lang.length>40)return;
+    const id=watchId();if(!id||d.videoId!==id)return;
     changeVideo(id);
     const newKey=typeof d.trackKey==='string'&&d.trackKey.length<=600?d.trackKey:'';
     if(d.text===trackText&&language===d.lang&&sourceTrackKey===newKey)return;
@@ -496,7 +513,7 @@
       if(id!==videoId){schedule();return}
       if(!id)return;
       if(youtube&&transcript?.root&&!transcript.root.hidden&&records.some(r=>r.type==='attributes'&&r.target.matches?.('ytd-watch-flexy')||
-        r.type==='childList'&&[...r.addedNodes].some(n=>n instanceof Element&&
+        r.type==='childList'&&!panel?.contains(r.target)&&!transcript.contains(r.target)&&[...r.addedNodes].some(n=>n instanceof Element&&
           (n.matches('#secondary,#secondary-inner')||n.querySelector('#secondary,#secondary-inner'))))){schedule();return}
       // Do not repeatedly mount on Netflix/Disney browse pages or a
       // Tagesschau article without a player. Media lifecycle events cover

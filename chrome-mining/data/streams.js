@@ -23,7 +23,7 @@
         (all.includes(preferred)?preferred:null)||all.find(v=>v.classList.contains('hive-video'))||all[0]||null;
     }
     const all=[...document.querySelectorAll('[data-v-type="MediaPlayer"] video,[data-v-type="MediaPlayerInlinePlay"] video')].filter(v=>v.readyState>0);
-    const visible=all.filter(v=>v.getBoundingClientRect().width>0&&v.getBoundingClientRect().height>0);
+    const visible=all.filter(v=>{const rect=v.getBoundingClientRect();return rect.width>0&&rect.height>0});
     return visible.find(v=>!v.paused&&!v.ended)||(visible.includes(preferred)?preferred:null)||visible.find(v=>v.currentTime>0&&!v.ended)||visible[0]||null;
   }
   function player(site,v){
@@ -61,7 +61,8 @@
     return text.length<=4000?text:'';
   }
   function selectedTrack(v){
-    return [...(v?.textTracks||[])].find(t=>t.mode==='showing'&&['captions','subtitles'].includes(t.kind))||null;
+    for(const t of v?.textTracks||[])if(t.mode==='showing'&&(t.kind==='captions'||t.kind==='subtitles'))return t;
+    return null;
   }
   function trackRows(track){
     const rows=[];
