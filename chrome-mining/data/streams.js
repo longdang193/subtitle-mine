@@ -120,12 +120,13 @@
     return !(v||document).dispatchEvent(new CustomEvent('subtitle-mine:player-control',{detail:{action,seconds},cancelable:true,bubbles:true}));
   }
   function playback(site,v,play){
-    if(site==='disney'&&command(play?'play':'pause',undefined,v))return Promise.resolve();
+    if((site==='youtube'||site==='disney')&&command(play?'play':'pause',undefined,v))return Promise.resolve();
     if(play)return v.play();
     v.pause();return Promise.resolve();
   }
   function seek(site,v,time){
     if(site==='netflix')return command('seek',time);
+    if(site==='youtube'&&command('seek',time,v))return true;
     // Disney's full programme clock can differ from its <video> clock;
     // don't expose seek until we have a verified mapping.
     if(site==='disney')return false;

@@ -121,6 +121,32 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
             # A focused replay control also must not trap Space after auto-pause.
             page.get_by_role('button',name='Replay subtitle').focus()
             page.keyboard.press('Space');paused_at(12,'Guten Morgen.')
+            # Actual YouTube exposes a controller with its own seek/play/pause
+            # state. Exercise it as well as the earlier plain-video fallback.
+            # When the media element is manipulated behind its back, emulate
+            # a controller restoring a stale seek position after pause.
+            page.evaluate("""() => {
+              const p=document.querySelector('#movie_player'),v=p.querySelector('video');
+              const calls=window.nativePlaybackCalls=[];
+              let controllerSeek=10.1, nativePause=false;
+              p.seekTo=(seconds,allowSeekAhead)=>{calls.push(['seek',seconds,allowSeekAhead]);controllerSeek=seconds;v.currentTime=seconds};
+              p.playVideo=()=>{calls.push(['play']);return v.play()};
+              p.pauseVideo=()=>{calls.push(['pause']);nativePause=true;v.pause()};
+              v.addEventListener('pause',window.fixtureNativePause=()=>{
+                if(nativePause){nativePause=false;return}
+                if(v.currentTime>controllerSeek+.1&&v.currentTime<13)
+                  setTimeout(()=>{v.currentTime=controllerSeek},40)
+              });
+            }""")
+            first.click();paused_at(10.6,'Hallo.')
+            page.keyboard.press('Space');paused_at(12,'Guten Morgen.')
+            page.wait_for_timeout(150)
+            assert page.evaluate("document.querySelector('video').currentTime")>=12
+            assert page.evaluate("nativePlaybackCalls")==[['seek',10.1,True],['play'],['pause'],['play'],['pause']]
+            # Remove fixture API to retain coverage of fallback and other sites.
+            page.evaluate("""()=>{const p=document.querySelector('#movie_player');
+              p.querySelector('video').removeEventListener('pause',window.fixtureNativePause);
+              delete p.seekTo;delete p.playVideo;delete p.pauseVideo;}""")
             sidebar.get_by_role('button',name='Close transcript').click()
             # Seek across a boundary while playing: don't pause at the skipped cue.
             seek(1);play();page.evaluate("document.querySelector('video').currentTime=4.5")
