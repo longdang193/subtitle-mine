@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Subtitle Mine for YouTube",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Clickable original subtitles below YouTube videos, with local Vocabulary Capture handoff.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzC1Bc3tklJeJONPO9A8HSI71C1YVPVPziLJG7KOeNZRuZDlfYXzYl5juGoYDUxSeNG7mHo/0qYeX8nSJW3uhCCZDLWHAr1GoG7oGRDf3Os4dfVUhkeqeZueQA7ZyKTuGyOlw4pmpql7i97CMOHQJGNhvGyUDYiMkmmOrQqTHa7j3fD3XJMLAYP7UIsQFaINmcjpKSMDDVUZyILZg/7rid+FYEU9rjRwVZ4M6aWIDCeLxGcATc9kOkCA+RYSzAs0mU9Wif6nC+4E1YsR0BwPFINvkWxJG/L9TQshtbCSdjzdbijhJIZJEyP0/D2wqrST9Q8nxjIDDNZDfGn0wH/guXQIDAQAB",
   "permissions": [
-    "nativeMessaging"
+    "nativeMessaging",
+    "storage"
   ],
   "background": {
     "service_worker": "background.js"

@@ -20,6 +20,16 @@ EXT=Path(__file__).resolve().parents[2]/'build'/'chrome-mining'
 TESTREG=fr'Software\AI-Tools\SubtitleMineTest-{os.getpid()}'
 bridge_script=ROOT/'lib'/'VocabularyChromeBridge.ahk'
 bridge_text=bridge_script.read_text(encoding='utf-8-sig')
+# Use a unique receiver title in both isolated source copies, so the real
+# running AI Tools instance can never receive a test request.
+original_title='AI Tools Vocabulary Capture Bridge v1'
+TITLE=f'{original_title} fixture {os.getpid()}'
+assert bridge_text.count(original_title)==1
+bridge_text=bridge_text.replace(original_title,TITLE)
+host_source=ROOT/'chrome-bridge'/'NativeHost.cs'
+host_text=host_source.read_text(encoding='utf-8-sig')
+assert host_text.count(original_title)==1
+host_source.write_text(host_text.replace(original_title,TITLE),encoding='utf-8')
 original_key=r'HKCU\Software\Google\Chrome\NativeMessagingHosts\io.vocabularycapture.subtitle_mine'
 assert bridge_text.count(original_key)==1
 bridge_script.write_text(bridge_text.replace(original_key, 'HKCU\\'+TESTREG),encoding='utf-8')
@@ -31,7 +41,6 @@ script=ROOT/'AI-Tools-fixture.ahk'
 (ROOT/'AI-Tools.ahk').rename(script)
 EXID='jmndlcenklhmlgfgdidiebglicgnaocj'
 ORIGIN=f'chrome-extension://{EXID}/'
-TITLE='AI Tools Vocabulary Capture Bridge v1'
 REG=r'Software\Chromium\NativeMessagingHosts\io.vocabularycapture.subtitle_mine'
 settings=ROOT/'settings.ini'
 manifest=managed_root/'host.json'
@@ -116,7 +125,7 @@ try:
    page.on('pageerror',lambda e: errors.append(str(e)))
    def route(r):
     url=r.request.url
-    if '/watch?' in url:r.fulfill(status=200,content_type='text/html',body=html)
+    if url=='https://www.youtube.com/' or '/watch?' in url:r.fulfill(status=200,content_type='text/html',body=html)
     elif '/fixture.mp4' in url:
      data=video.read_bytes();req=r.request.headers.get('range','')
      if req.startswith('bytes='):
@@ -126,7 +135,9 @@ try:
     elif '/api/timedtext?' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(body))
     else:r.fulfill(status=404,body='')
    page.route('https://www.youtube.com/**',route)
-   page.goto('https://www.youtube.com/watch?v=fixture1')
+   # Reproduce the actual YouTube SPA flow, where sender.url remains '/'.
+   page.goto('https://www.youtube.com/')
+   page.evaluate("window.originalDocument=document; history.pushState({},'', '/watch?v=fixture1');document.dispatchEvent(new Event('yt-navigate-finish'))")
    page.wait_for_selector('#subtitle-mine-bar')
    page.evaluate("fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3').then(r=>r.json())")
    page.wait_for_function("document.querySelector('video').readyState>=2")
@@ -144,15 +155,28 @@ try:
    page.mouse.move(a['x']+1,a['y']+a['height']/2);page.mouse.down();page.mouse.move(b['x']+b['width']-1,b['y']+b['height']/2,steps=12);page.mouse.up()
    page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
    assert 'lernt man' in controls(app.pid),controls(app.pid)
+   # A second watch navigation retains the original document, but only
+   # the new video's track and current selection may be captured.
+   page.evaluate("history.pushState({},'', '/watch?v=fixture2');document.dispatchEvent(new Event('yt-navigate-finish'))")
+   page.wait_for_function("!document.querySelector('.sm-word')")
+   page.evaluate("fetch('/api/timedtext?v=fixture2&lang=de&fmt=json3').then(r=>r.json())")
+   page.evaluate("document.querySelector('video').currentTime=4.5")
+   page.get_by_role('button',name='Mine anders',exact=True).click()
+   page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
+   assert 'anders' in controls(app.pid),controls(app.pid)
+   assert page.evaluate("window.originalDocument===document")
    # Programmatic clicks cannot initiate a handoff.
    page.evaluate("document.querySelector('.sm-word').click()")
-   assert 'lernt man' in controls(app.pid)
+   assert 'anders' in controls(app.pid)
    # Space in an editable YouTube field must still insert a space.
    page.evaluate("const input=document.createElement('input');input.id='fixture-input';document.body.append(input);input.focus()")
    page.keyboard.type('a b');assert page.locator('#fixture-input').input_value()=='a b'
    assert page.evaluate("document.querySelector('video').paused")
+   page.evaluate("history.pushState({},'', '/');document.dispatchEvent(new Event('yt-navigate-finish'))")
+   page.wait_for_function("document.querySelector('#subtitle-mine-bar').hidden")
+   assert page.evaluate("window.originalDocument===document")
    assert not errors,errors
-   print('PASS real Chromium unpacked extension, page caption hook, word + phrase handoff to actual AHK, Space pause/resume',flush=True)
+   print('PASS real Chromium unpacked extension, page caption hook, home -> watch -> second watch -> home SPA, word + phrase handoff to actual AHK, Space pause/resume',flush=True)
   finally:context.close()
  # Reload the already-enabled application. The built helper should be reused.
  app.terminate();app.wait(timeout=5);app=None
