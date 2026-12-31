@@ -380,6 +380,8 @@
     if(!transcriptState().canSeek||!cues.includes(cue))return;
     resetListening();
     if(!streams.seek(site,playerVideo,cue.start)){announce('Seek using the native player.',true);return}
+    // The timestamp performs navigation once, then hands Space back to playback.
+    panel.focus({preventScroll:true});
     playback(false);refresh();
   }
   function mine(from,to){
@@ -464,6 +466,14 @@
       !e.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false])'))respectCC();
     if(!e.isTrusted||!panel||panel.hidden||!playerVideo||watchId()!==videoId||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
     const target=e.target instanceof Element?e.target:null;
+    // A focused timestamp (or navigation button) normally activates on Space.
+    // If Listening stopped the video, that would seek/replay instead of resume.
+    // Keep Enter for button activation; don't intercept editable controls or words.
+    if(e.code==='Space'&&listeningHeld!==null&&playerVideo.paused&&
+      target?.closest('#subtitle-mine-transcript .sm-tr-time,#subtitle-mine-bar .sm-nav button')&&liveContext()){
+      e.preventDefault();e.stopImmediatePropagation();
+      if(!e.repeat){panel.focus({preventScroll:true});playback(false)}return;
+    }
     if(target&&transcript?.handleKey(e,target))return;
     const word=target?.closest('#subtitle-mine-bar .sm-word');
     if(word&&(e.code==='Enter'||e.code==='Space')){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)mine(+word.dataset.from,+word.dataset.to);return}
