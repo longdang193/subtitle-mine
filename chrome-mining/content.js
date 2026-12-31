@@ -1,13 +1,13 @@
 (() => {
   let videoId=null, playerVideo=null, panel=null, line=null, status=null, title=null, previous=null, replay=null, next=null;
   let cues=[], language='', active=-1, drag=null, busy=false, requestGeneration=0, ccAttempt=0, queued=false;
-  let sourceTrackKey='';
+  let sourceTrackKey='', streamRevision=0;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
   const translation=SubtitleMineTranslationUI.create(()=>({
-    site,id:watchId(),sourceKey:sourceTrackKey,language,cue:cues[active],fragment:streamMode==='fragment',
+    site,id:watchId(),sourceKey:youtube?sourceTrackKey:String(streamRevision),language,cue:cues[active],cues,active,validTrack,fragment:streamMode==='fragment',
     video:playerVideo,valid:!!panel&&!panel.hidden&&!!liveContext()
   }));
   const watchId=()=>SubtitleMineSites.watchId(location.href);
@@ -29,12 +29,14 @@
   let captionObserver=null, observedCaptionRoots=[], observedTextTrack=null;
   let tagSourceKey=null, tagAbort=null, tagRows=null, tagMetadata=null, tagSource=null, streamObserver=null, streamError=false, badgeObserver=null, observedBadge=null;
   function resetStream(){
+    streamRevision++;
     tagAbort?.abort();tagAbort=null;tagSourceKey=null;tagRows=null;tagMetadata=null;tagSource=null;
     observedTextTrack?.removeEventListener('cuechange',schedule);observedTextTrack=null;
     streamMode='none';streamShown=false;ignoredFragment='';streamTrack=null;streamTrackLength=-1;
     streamTrackFirst=null;streamTrackLast=null;streamError=false;
   }
   function replaceStreamCues(raw,lang,mode){
+    if(mode!==streamMode||lang!==language)streamRevision++;
     cues=mode==='fragment'?raw:streams.timeline(raw,lang);
     language=lang;streamMode=mode;active=-1;drag=null;selection=null;
     draw();
@@ -52,6 +54,7 @@
       if(metadata!==tagMetadata){tagMetadata=metadata;tagSource=SubtitleMineTagesschau.sourceFor(playerVideo)}
       const source=tagSource;
       if((source?.key??null)!==tagSourceKey){
+        streamRevision++;
         tagAbort?.abort();tagAbort=null;tagSourceKey=source?.key??null;tagRows=null;streamError=false;
         if(streamMode==='tagesschau'||streamMode==='fragment'){
           ignoredFragment=streams.renderedCaption(site,observedPlayer);
@@ -81,6 +84,7 @@
     if(list?.length){
       const size=list.length,first=list[0],last=list[size-1];
       if(streamMode!=='track'||nativeTrack!==streamTrack||size!==streamTrackLength||first!==streamTrackFirst||last!==streamTrackLast){
+        if(streamTrack!==nativeTrack)streamRevision++;
         streamTrack=nativeTrack;streamTrackLength=size;streamTrackFirst=first;streamTrackLast=last;
         const rows=streams.trackRows(nativeTrack);
         if(rows.length)replaceStreamCues(rows,nativeTrack.language||'','track');

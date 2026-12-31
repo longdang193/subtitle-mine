@@ -1,6 +1,8 @@
 import argparse,json,struct,subprocess,time,winreg,ctypes,sys,tempfile,shutil,os
 from pathlib import Path
 import win32gui,win32process
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from threading import Thread
 from playwright.sync_api import sync_playwright
 parser=argparse.ArgumentParser(description='Offline Chromium and native AHK integration test (Windows)')
 parser.add_argument('ai_tools_checkout', type=Path, help='Checkout containing the matching Chrome bridge')
@@ -46,13 +48,14 @@ settings=ROOT/'settings.ini'
 manifest=managed_root/'host.json'
 video=base/'synthetic.mp4'
 subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=640x360:r=10','-t','24','-c:v','libx264','-pix_fmt','yuv420p',str(video)],check=True)
-def native(payload,origin=ORIGIN):
+def native_response(payload,origin=ORIGIN):
  data=json.dumps(payload,ensure_ascii=False).encode()
  p=subprocess.run([str(HOST),origin],input=struct.pack('<I',len(data))+data,capture_output=True,timeout=8,creationflags=subprocess.CREATE_NO_WINDOW)
  assert not p.stderr,p.stderr
  size=struct.unpack('<I',p.stdout[:4])[0]
  assert size==len(p.stdout)-4
- return json.loads(p.stdout[4:])['status']
+ return json.loads(p.stdout[4:])
+def native(payload,origin=ORIGIN):return native_response(payload,origin)['status']
 def find(title,cls=None):return win32gui.FindWindow(cls,title)
 def wait(fn,seconds=8):
  end=time.monotonic()+seconds
@@ -79,7 +82,21 @@ assert not settings.exists()
 try:
  with winreg.OpenKey(winreg.HKEY_CURRENT_USER,REG): raise AssertionError('Existing registration; do not touch')
 except FileNotFoundError:pass
-settings.write_text('[settings]\ndefault_mode=mode_fixture\nconfirm_before_send=false\nmine_hotkey=^!+F12\nask_hotkey=^!+F8\nmenu_hotkey=^!+F11\ncancel_hotkey=^!+F10\n[mode_fixture]\nendpoint=http://127.0.0.1:1/v1/chat/completions\napi_key=test-only-key\nmodel=fixture\n[popup_menu]\n',encoding='utf-8')
+provider_calls=[]
+class MockProvider(BaseHTTPRequestHandler):
+ def log_message(self,*args):pass
+ def do_POST(self):
+  body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+  gemini='contents' in body
+  content=body['contents'][0]['parts'][0]['text'] if gemini else body['messages'][-1]['content']
+  texts=json.loads(content.split('\n')[-1])
+  provider_calls.append({'texts':texts,'auth':self.headers.get('x-goog-api-key' if gemini else 'Authorization')})
+  result={'candidates':[{'content':{'parts':[{'thought':True,'text':'internal'},{'text':json.dumps(['EN: '+x for x in texts],ensure_ascii=False)}]},'finishReason':'STOP'}]} if gemini else {'choices':[{'message':{'content':json.dumps(['EN: '+x for x in texts],ensure_ascii=False)},'finish_reason':'stop'}]}
+  response=json.dumps(result).encode()
+  self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(response)));self.end_headers();self.wfile.write(response)
+provider=ThreadingHTTPServer(('127.0.0.1',0),MockProvider)
+Thread(target=provider.serve_forever,daemon=True).start()
+settings.write_text('[settings]\ndefault_mode=mode_fixture\nconfirm_before_send=false\nmine_hotkey=^!+F12\nask_hotkey=^!+F8\nmenu_hotkey=^!+F11\ncancel_hotkey=^!+F10\n[mode_fixture]\nendpoint=http://127.0.0.1:'+str(provider.server_port)+'/v1/chat/completions\napi_key=test-only-key\nmodel=fixture\n[popup_menu]\n',encoding='utf-8')
 app=None
 errors=[]
 registered=[]
@@ -103,6 +120,15 @@ try:
  assert HOST.is_file() and manifest.is_file() and (managed_root/'host.receipt.json').is_file()
  assert native({**P,'expression':'changed'})=='invalid'
  assert native(P,'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/')=='unauthorized'
+ translation={'type':'translate','source':'de','target':'en','texts':['Guten Tag.','Bis bald.']}
+ assert native({**translation,'texts':[]})=='invalid'
+ assert native({**translation,'source':'../../invalid'})=='invalid'
+ assert native(translation,'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/')=='unauthorized'
+ assert not provider_calls
+ translated=native_response(translation)
+ assert translated=={'status':'ok','texts':['EN: Guten Tag.','EN: Bis bald.']},translated
+ assert provider_calls==[{'texts':translation['texts'],'auth':'Bearer test-only-key'}]
+ print('PASS native online translation, exact batch and existing provider auth',flush=True)
  built=HOST.stat().st_mtime_ns
  fg=win32gui.GetForegroundWindow()
  print('native status',native(P),flush=True)
@@ -155,6 +181,22 @@ try:
    page.mouse.move(a['x']+1,a['y']+a['height']/2);page.mouse.down();page.mouse.move(b['x']+b['width']-1,b['y']+b['height']/2,steps=12);page.mouse.up()
    page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
    assert 'lernt man' in controls(app.pid),controls(app.pid)
+   # Native online mode is explicit; playback uses one bounded batch.
+   count=len(provider_calls)
+   page.evaluate("document.querySelector('video').currentTime=.5")
+   page.get_by_role('button',name='Mine interessant',exact=True).wait_for()
+   mode=page.get_by_role('combobox',name='Translation',exact=True)
+   mode.click();page.keyboard.press('End');page.keyboard.press('Enter')
+   page.wait_for_function("document.querySelector('.sm-translation-origin').textContent==='Online AI'",timeout=15000)
+   assert page.locator('.sm-translation-text').inner_text()=='EN: Was ich auch interessant finde:'
+   assert len(provider_calls)==count+1, provider_calls
+   assert provider_calls[-1]['texts']==['Was ich auch interessant finde:','Beim Haustausch lernt man ein Land','ganz anders kennen.']
+   page.evaluate("document.querySelector('video').currentTime=4.5")
+   page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='EN: ganz anders kennen.'")
+   assert len(provider_calls)==count+1
+   mode.click();page.keyboard.press('Home');page.keyboard.press('Enter')
+   page.wait_for_function("document.querySelector('.sm-translation-line').hidden")
+   print('PASS actual Chromium/native/AHK online batch, cached next cue, provider unchanged, opt-out',flush=True)
    # A second watch navigation retains the original document, but only
    # the new video's track and current selection may be captured.
    page.evaluate("history.pushState({},'', '/watch?v=fixture2');document.dispatchEvent(new Event('yt-navigate-finish'))")
@@ -210,7 +252,16 @@ try:
  assert HOST.stat().st_mtime_ns==built, 'Unchanged helper recompiled'
  assert native(P)=='ok'
  print('PASS disabled startup, automatic managed build, unchanged reload reuse',flush=True)
+ # Exercise actual Gemini body/auth and final text extraction without a paid request.
+ app.terminate();app.wait(timeout=5);app=None
+ settings.write_text(settings.read_text(encoding='utf-8').replace('/v1/chat/completions','/generativelanguage.googleapis.com/{model}:generateContent'),encoding='utf-8')
+ app=start_app();wait(lambda:find(TITLE,'AutoHotkeyGUI'))
+ assert native_response(translation)=={'status':'ok','texts':['EN: Guten Tag.','EN: Bis bald.']}
+ assert provider_calls[-1]=={'texts':translation['texts'],'auth':'test-only-key'}
+ assert HOST.stat().st_mtime_ns==built
+ print('PASS real AHK Gemini request path and thought-stripping with loopback mock',flush=True)
 finally:
+ provider.shutdown();provider.server_close()
  if app: app.terminate();app.wait(timeout=5)
  for key in registered:winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key)
  if settings.exists():settings.unlink()

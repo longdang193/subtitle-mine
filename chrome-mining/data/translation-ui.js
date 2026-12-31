@@ -4,6 +4,46 @@
     let prefs=T.settings(), ready=false, revision=0, controls=null, row=null, mode=null,target=null,source=null,body=null,origin=null,prepare=null;
     let busy=false,lastLocal=null,blockedPair='',blockedState='', trackBuffer=new Map(), siteRequests=new Map(), nativeCache=null, timer=null, timerKey=null;
     const engine=T.localEngine();
+    const onlineCache=new Map();let onlineBusy=false,onlineFailure='',onlineEpoch=0,onlineContext='';
+    const onlineKey=(s,lang,text)=>JSON.stringify([s.id,s.sourceKey,lang,prefs.target,text]);
+    function onlineResult(s,lang,text){
+      const k=onlineKey(s,lang,text),value=onlineCache.get(k);
+      if(value!==undefined){onlineCache.delete(k);onlineCache.set(k,value)}
+      return value;
+    }
+    function online(s,lang,retry=false){
+      const context=JSON.stringify([s.id,s.sourceKey,lang,prefs.target]);
+      if(context!==onlineContext){onlineContext=context;onlineFailure='';onlineEpoch++}
+      const text=s.cue.text,saved=onlineResult(s,lang,text);
+      if(saved!==undefined){render(saved,'Online AI');return}
+      if(retry)onlineFailure='';
+      if(onlineFailure){render(onlineFailure,'',true);return}
+      if(document.visibilityState!=='visible'){render('Online AI paused in background.');return}
+      if(onlineBusy){render('Translating with online AI.');return}
+      const texts=T.batch(s.fragment?[s.cue]:s.cues,s.fragment?0:s.active,t=>onlineResult(s,lang,t)!==undefined);
+      const targetLang=prefs.target,payload={type:'translate',source:lang,target:targetLang,texts};
+      if(!T.validOnline(payload)){render('Caption exceeds the online translation limit.');return}
+      onlineBusy=true;const epoch=onlineEpoch, keys=texts.map(t=>onlineKey(s,lang,t));
+      render('Translating with online AI.');
+      chrome.runtime.sendMessage({watchUrl:location.href,payload}).then(answer=>{
+        const current=getState();
+        if(epoch!==onlineEpoch||prefs.mode!=='online'||current.id!==s.id||current.sourceKey!==s.sourceKey||!current.valid)return;
+        if(answer?.status==='ok'&&Array.isArray(answer.texts)&&answer.texts.length===texts.length&&
+          answer.texts.every(t=>typeof t==='string'&&t.trim()&&t.length<=4000)){
+          answer.texts.forEach((value,i)=>{
+            onlineCache.set(keys[i],value.trim());
+            if(onlineCache.size>256)onlineCache.delete(onlineCache.keys().next().value);
+          });
+        }else{
+          const errors={busy:'AI Tools is translating another batch.',not_running:'Start or reload AI Tools.',
+            bridge_missing:'Enable or repair the AI Tools Chrome bridge.',rejected:'Update AI Tools to support online translation.',
+            invalid:'Update AI Tools to support online translation.',provider_unavailable:'Configure the AI Tools provider.',
+            rate_limited:'Provider rate limit reached.',timeout:'Online translation timed out.'};
+          onlineFailure=errors[answer?.status]||'Online translation failed.';
+        }
+      }).catch(()=>{if(epoch===onlineEpoch)onlineFailure='Online translation unavailable.'}).finally(()=>{onlineBusy=false;update()});
+    }
+    document.addEventListener('visibilitychange',()=>update());
     const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
     const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value};
     function select(label,values){
@@ -17,18 +57,20 @@
       if(!row)return;
       setText(body,text);setText(origin,label);
       origin.hidden=!label;prepare.hidden=!canPrepare;
+      prepare.textContent=prefs.mode==='online'?'Retry online AI':'Prepare local AI';
+      prepare.title=prefs.mode==='online'?'Retry the configured online AI provider':'Download or initialize Chrome local AI';
     }
     function apply(value){
       const next=T.settings(value);
       if(next.mode!==prefs.mode||next.target!==prefs.target||next.source!==prefs.source){
-        lastLocal=null;blockedPair='';blockedState='';
+        lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';
         if(next.mode==='off'||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
       }
       prefs=next;
       if(controls){
         mode.box.value=prefs.mode;target.box.value=prefs.target;source.box.value=prefs.source;
         for(const c of [mode,target,source])c.box.disabled=!ready;
-        target.wrap.hidden=prefs.mode==='off';source.wrap.hidden=!['auto','local'].includes(prefs.mode);
+        target.wrap.hidden=prefs.mode==='off';source.wrap.hidden=!['auto','local','online'].includes(prefs.mode);
         update();
       }
     }
@@ -47,7 +89,8 @@
     }
     function build(){
       controls=make('div','sm-translation-controls');
-      mode=select('Translation',[['off','Off'],['auto','Site first + local AI'],['site','Site captions only'],['local','Local AI']]);
+      mode=select('Translation',[['off','Off'],['auto','Site first + local AI'],['site','Site captions only'],['local','Local AI'],['online','Online AI (sends text)']]);
+      mode.box.title='Online AI sends caption text to your configured AI Tools provider and may incur API charges.';
       target=select('Translate to',T.languageOptions);
       source=select('Source fallback',[['','Choose if unknown'],...T.languageOptions]);
       for(const c of [mode,target,source]){
@@ -58,7 +101,8 @@
       body=make('span','sm-translation-text');origin=make('span','sm-translation-origin');prepare=make('button','','Prepare local AI');
       prepare.type='button';prepare.title='Download or initialize Chrome’s local language model';
       prepare.addEventListener('click',e=>{
-        if(!e.isTrusted||busy)return;
+        if(!e.isTrusted||busy||onlineBusy)return;
+        if(prefs.mode==='online'){update(true);return}
         blockedPair='';blockedState='';lastLocal=null;
         update(true);
       });
@@ -88,7 +132,7 @@
         return '';
       }
       const track=[...(s.video.textTracks||[])].find(t=>
-        ['captions','subtitles'].includes(t.kind)&&T.code(t.language)===prefs.target&&t.cues?.length);
+        ['captions','subtitles'].includes(t.kind)&&T.code(t.language)===prefs.target&&t.cues?.length&&s.validTrack(t));
       if(!track)return '';
       const size=track.cues.length,first=track.cues[0],last=track.cues[size-1];
       if(!nativeCache||nativeCache.track!==track||nativeCache.size!==size||nativeCache.first!==first||nativeCache.last!==last)
@@ -97,7 +141,7 @@
     }
     window.addEventListener('message',e=>{
       const d=e.data,s=getState();
-      if(prefs.mode==='off'||prefs.mode==='local'||e.source!==window||e.origin!==location.origin||s.site!=='youtube'||d?.videoId!==s.id||
+      if(!['auto','site'].includes(prefs.mode)||e.source!==window||e.origin!==location.origin||s.site!=='youtube'||d?.videoId!==s.id||
         !T.code(d?.target)||typeof d.trackKey!=='string'||d.trackKey.length>600)return;
       const k=JSON.stringify([d.videoId,d.trackKey,T.code(d.target)]);
       if(siteRequests.size>=8&&!siteRequests.has(k))siteRequests.delete(siteRequests.keys().next().value);
@@ -118,7 +162,7 @@
     function update(allowDownload=false){
       if(!row)return;
       const s=getState();
-      row.hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue;
+      row.hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||s.cue.nativeOnly;
       if(row.hidden||!s.valid||!s.cue){render('');return}
       const lang=T.code(s.language)||prefs.source;
       if(lang&&lang===prefs.target){render('Translation language matches the original.');return}
@@ -130,7 +174,8 @@
         }
         if(prefs.mode==='site'){render('No matching site translation.');return}
       }
-      if(!lang){render('Choose the source fallback language for local AI.');return}
+      if(!lang){render('Choose the source fallback language for AI.');return}
+      if(prefs.mode==='online'){online(s,lang,allowDownload);return}
       const text=s.cue.text,pair=lang+'>'+prefs.target;
       const request=JSON.stringify([lang,prefs.target,text]);
       const cached=engine.cached(lang,prefs.target,text);

@@ -4,9 +4,9 @@ const root=path.join(__dirname,'..');
 const payload={type:'mine',sentence:'Eine gute Frage.',expression:'gute',start:5,end:9};
 const origin='https://www.youtube.com';
 const sender={id:'fixture',frameId:0,origin,url:origin+'/',tab:{id:42},documentLifecycle:'active'};
-function harness(nativeStatus='ok'){
+function harness(nativeStatus='ok',translation={mode:'off'}){
   const calls=[];let listener;
-  const sandbox=vm.createContext({URL,Intl,chrome:{runtime:{
+  const sandbox=vm.createContext({URL,Intl,chrome:{storage:{local:{get:async()=>({subtitleMineTranslation:translation})}},runtime:{
     id:'fixture',onMessage:{addListener:fn=>listener=fn},
     sendNativeMessage:(name,message)=>{
       calls.push({name,message});
@@ -55,4 +55,20 @@ test('supported sites accept same-origin SPA watch contexts, never cross-origin 
     assert.equal(await h.send({watchUrl:origin+path,payload},{...sender,origin,url:origin+'/'}),'invalid_context');
   assert.equal(h.calls.length,4);
   assert.ok(h.calls.every(x=>JSON.stringify(x.message)===JSON.stringify(payload)));
+});
+
+test('online payloads require explicit matching stored setting, exact envelope and bounded batch',async()=>{
+  const online={type:'translate',source:'de',target:'en',texts:['Eine Frage.','Eine Antwort.']};
+  const m={watchUrl:origin+'/watch?v=fixture1',payload:online};
+  const disabled=harness();assert.equal(await disabled.send(m),'disabled');assert.equal(disabled.calls.length,0);
+  const h=harness('ok',{mode:'online',target:'en'});
+  assert.equal(await h.send(m),'ok');
+  assert.deepEqual(h.calls,[{name:'io.vocabularycapture.subtitle_mine',message:online}]);
+  for(const payload of [{...online,source:'untrusted'},{...online,source:'en'},{...online,texts:[]},
+    {...online,texts:Array(9).fill('a')},{...online,texts:['x'.repeat(2001)]},
+    {...online,texts:Array(4).fill('x'.repeat(2000))},{...online,apiKey:'not allowed'}])
+    assert.equal(await h.send({...m,payload}),'invalid');
+  assert.equal(await h.send({...m,payload:{...online,target:'vi'}}),'disabled');
+  assert.equal(await h.send(m,{...sender,frameId:2}),'invalid_context');
+  assert.equal(h.calls.length,1);
 });

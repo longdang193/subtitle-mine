@@ -5,13 +5,29 @@
     ['zh','Chinese'],['ru','Russian'],['pl','Polish'],['ar','Arabic'],['tr','Turkish']
   ];
   const languages=new Set(languageOptions.map(([code])=>code));
-  const modes=new Set(['off','auto','site','local']);
+  const modes=new Set(['off','auto','site','local','online']);
   function code(value){
     const base=typeof value==='string'?value.toLowerCase().split('-')[0]:'';
     return languages.has(base)?base:'';
   }
   function settings(value){
     return {mode:modes.has(value?.mode)?value.mode:'off',target:code(value?.target)||'en',source:code(value?.source)||''};
+  }
+  function validOnline(p){
+    return p&&Object.keys(p).length===4&&p.type==='translate'&&languages.has(p.source)&&languages.has(p.target)&&
+      p.source!==p.target&&Array.isArray(p.texts)&&p.texts.length>=1&&p.texts.length<=8&&
+      p.texts.every(t=>typeof t==='string'&&t.trim()&&t.length<=2000&&!t.includes('\0'))&&
+      p.texts.reduce((n,t)=>n+t.length,0)<=6000;
+  }
+  function batch(cues,index,has){
+    const rows=[],first=cues[index];let size=0;
+    for(const cue of cues.slice(index,index+8)){
+      const text=cue.text;
+      if(cue.start-first.start>35||!text||text.length>2000||cue.nativeOnly||size+text.length>6000)break;
+      if(has(text)||rows.includes(text))continue;
+      rows.push(text);size+=text.length;
+    }
+    return rows;
   }
   function aligned(rows,cue){
     if(!cue||!Number.isFinite(cue.start)||!Number.isFinite(cue.end)||cue.end<=cue.start||!rows?.length)return '';
@@ -81,5 +97,5 @@
     }
     return {run,cached,dispose};
   }
-  globalThis.SubtitleMineTranslation={languageOptions,code,settings,aligned,localEngine};
+  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine};
 })();
