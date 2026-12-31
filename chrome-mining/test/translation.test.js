@@ -1,0 +1,41 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+require('../data/translation.js');
+const T=SubtitleMineTranslation;
+test('settings default off and restrict language/mode',()=>{
+  assert.deepEqual(T.settings(),{mode:'off',target:'en',source:''});
+  assert.deepEqual(T.settings({mode:'auto',target:'vi-VN',source:'DE'}),{mode:'auto',target:'vi',source:'de'});
+  assert.deepEqual(T.settings({mode:'other',target:'malicious',source:'unknown'}),{mode:'off',target:'en',source:''});
+});
+test('site translation uses source interval, not current playback in a held gap',()=>{
+  const rows=[{start:0,end:2,text:'First'},{start:2,end:4,text:'Second'},{start:5,end:7,text:'Third'}];
+  assert.equal(T.aligned(rows,{start:1,end:3}),'First Second');
+  assert.equal(T.aligned(rows,{start:2,end:4}),'Second');
+  assert.equal(T.aligned(rows,{start:4.1,end:4.9}),'');
+  assert.equal(T.aligned(rows,{start:4,end:7}),'Third');
+});
+test('local translation requires explicit model setup, reuses translator and caches pairs',async()=>{
+  let ready=false,creates=0,calls=0,destroys=0;
+  const api={availability:async()=>ready?'available':'downloadable',create:async()=>{ready=true;creates++;return {
+    translate:async t=>{calls++;return 'Translated '+t},destroy:()=>destroys++
+  }}};
+  const e=T.localEngine(()=>api);
+  assert.equal((await e.run('de','en','Hallo')).state,'prepare');
+  assert.equal(creates,0);
+  assert.deepEqual(await e.run('de','en','Hallo',{allowDownload:true}),{state:'ok',text:'Translated Hallo'});
+  assert.equal((await e.run('de','en','Hallo')).state,'ok');
+  assert.equal((await e.run('de','en','Guten Tag')).state,'ok');
+  assert.equal(creates,1);assert.equal(calls,2);
+  assert.equal((await e.run('de','vi','Hallo')).state,'ok');
+  assert.equal(creates,2);assert.equal(destroys,1);
+  assert.equal((await e.run('de','de','Hallo')).state,'same');
+  assert.equal((await T.localEngine(()=>null).run('de','en','Hallo')).state,'unavailable');
+});
+test('disposing while local translation runs rejects stale output',async()=>{
+  let finish,started;
+  const running=new Promise(r=>started=r);
+  const api={availability:async()=>'available',create:async()=>({translate:()=>{started();return new Promise(r=>finish=r)},destroy(){}})};
+  const e=T.localEngine(()=>api),promise=e.run('de','en','Hallo');
+  await running;e.dispose();finish('Old result');
+  assert.equal((await promise).state,'cancelled');
+  assert.equal(e.cached('de','en','Hallo'),null);
+});

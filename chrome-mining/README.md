@@ -12,7 +12,7 @@ Build: `node chrome-mining/build.js`. Load the resulting `build/chrome-mining` f
 | Disney+ | A readable native TextTrack, or the rendered native caption fragment. Uses the player’s pause/play controls; seeking is intentionally disabled because the media-element clock may differ from programme time. |
 | Tagesschau | The selected player's German EBU-TT-D XML declared in its page configuration, or available native text. No media retrieval. Timed navigation when a full track is available. |
 
-Enable the site's captions when required. For DOM-only live fragments, the panel explicitly identifies the fragment; missing previous or future words are never fabricated. Changing episodes or seeking invalidates stale captured fragments. No DRM access, video/audio recording, downloaded media, AI translation, external service, or new AHK installer. The extension requests only the four supported sites, and the native payload remains unchanged. The player's native captions stay available through the existing preference. YouTube full screen keeps its ordinary captions; a player using a bare video element in fullscreen may also need native captions. Netflix and Disney+ support is fixture-tested but not confirmed against a real signed-in account; player changes may require updates. Tagesschau's public subtitle XML was independently verified, although live playback compatibility is still unverified.
+Enable the site's captions when required. For DOM-only live fragments, the panel explicitly identifies the fragment; missing previous or future words are never fabricated. Changing episodes or seeking invalidates stale captured fragments. No DRM access, video/audio recording, downloaded media, cloud AI provider, or new AHK installer. The extension requests only the four supported sites, and the native payload remains unchanged. The player's native captions stay available through the existing preference. YouTube full screen keeps its ordinary captions; a player using a bare video element in fullscreen may also need native captions. Netflix and Disney+ support is fixture-tested but not confirmed against a real signed-in account; player changes may require updates. Tagesschau's public subtitle XML was independently verified, although live playback compatibility is still unverified.
 
 
 ## Verification
@@ -24,3 +24,18 @@ The panel header has a **Show native captions** checkbox. It remembers your choi
 Multi-site fixtures: after building, run `python chrome-mining/test/netflix-stream.py`, `python chrome-mining/test/disney-stream.py`, and `python chrome-mining/test/tagesschau-stream.py` with Playwright, Chromium and ffmpeg. They use synthetic silent media and intercept all page requests.
 
 Site adapter design and selectors were informed by [LinguaMiner](https://github.com/thecopybookhare-cmd/lingua-miner/tree/e5ea064d97736d45901109f63e64ed21f8dc4e21) (MIT); see the bundled third-party notices.
+
+### Optional translations (v0.2.1)
+
+Use the panel header's **Translation** selector:
+
+- **Off** (default): no translation requests or local translation model.
+- **Site first + local AI**: use a matching site-provided caption track first, then optional Chrome on-device translation if it is unavailable.
+- **Site captions only**: never use AI.
+- **Local AI**: use Chrome's on-device Translator API, without a paid provider or an additional Windows bridge.
+
+Choose the target language (English by default). For a stream with no source language metadata, choose **Source fallback** explicitly; the original track language takes precedence when known. The translated line is not clickable and never affects the original captured sentence or selected range. YouTube translation uses the actual player's previously obtained timedtext URL with the selected language, fetched only when translation is on; it doesn't alter YouTube's CC setting or touch other sites. When another player has a readable target-language TextTrack, the extension uses its timing without turning on or downloading that track. Fragment-only sources use local AI instead.
+
+The Chrome Translator API requires a supported desktop browser and language pair; if a model needs downloading, click **Prepare local AI**. The first download is through Chrome, not AI Tools. Model availability and no-cost locally executed fallback are documented in [Chrome's Translator API](https://developer.chrome.com/docs/ai/translator-api). Translation output is cached in memory (bounded), not stored in notes or sent to external AI providers. Late translation results never replace a newer caption. The setting is saved in extension storage; original mining works even if no translation is available.
+
+Verification: `python chrome-mining/test/translation-stream.py` runs the unpacked extension in Chromium with a synthetic site translation track and local Translator API fixture (no provider or model download). Actual Google Chrome 160 exposed the Translator API in the isolated content world and reported German→English and German→Vietnamese models downloadable; real model translations depend on the user's first explicit setup.

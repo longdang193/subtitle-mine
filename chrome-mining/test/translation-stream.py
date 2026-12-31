@@ -1,0 +1,143 @@
+"""Offline actual unpacked extension translation fixture (no provider or real media)."""
+import json,shutil,subprocess,tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[2]
+with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
+    base=Path(tmp);ext=base/'extension'
+    shutil.copytree(ROOT/'build'/'chrome-mining',ext)
+    # Isolated fixture only: capture native envelope without launching user AHK.
+    (ext/'background.js').write_text("""
+    globalThis.received=[];
+    chrome.runtime.onMessage.addListener((message,sender,reply)=>{received.push(message);reply({status:'ok'})});
+    """,encoding='utf-8')
+    # The stub is installed in the isolated content world, not the page world.
+    # It models explicit user setup, caching and asynchronous translation.
+    (ext/'fixture-ai.js').write_text("""
+    let prepared=false;
+    const counters={create:0,translate:0,destroy:0};
+    globalThis.Translator={
+      availability: async ()=>prepared?'available':'downloadable',
+      create: async options=>{
+        prepared=true;counters.create++;
+        document.documentElement.dataset.aiCreate=counters.create;
+        return {translate:async text=>{
+          counters.translate++;document.documentElement.dataset.aiCalls=counters.translate;
+          await new Promise(r=>setTimeout(r,120));
+          return 'AI '+options.targetLanguage+': '+text;
+        },destroy:()=>{counters.destroy++}};
+      }
+    };
+    """,encoding='utf-8')
+    manifest=json.loads((ext/'manifest.json').read_text(encoding='utf-8'))
+    manifest['content_scripts'][-1]['js'].insert(0,'fixture-ai.js')
+    (ext/'manifest.json').write_text(json.dumps(manifest),encoding='utf-8')
+    video=base/'fixture.mp4'
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=10','-t','24','-c:v','libx264','-pix_fmt','yuv420p',str(video)],check=True)
+    data=video.read_bytes()
+    original={'events':[{'tStartMs':1000,'dDurationMs':2000,'segs':[{'utf8':'Eine gute Frage.'}]},{'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'Eine neue Antwort.'}]}]}
+    english={'events':[{'tStartMs':1000,'dDurationMs':2000,'segs':[{'utf8':'A good question.'}]},{'tStartMs':4000,'dDurationMs':2000,'segs':[{'utf8':'A new answer.'}]}]}
+    html="""<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:700px}</style>
+    <div id=player><div id=movie_player><video muted src='/fixture.mp4'></video><button class=ytp-subtitles-button aria-pressed=true>CC</button></div></div><div id=below></div>"""
+    counts={'site':0}
+    with sync_playwright() as pw:
+        context=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1000,'height':768})
+        try:
+            page=context.pages[0];errors=[]
+            page.on('pageerror',lambda e: errors.append(str(e)))
+            worker=context.service_workers[0] if context.service_workers else context.wait_for_event('serviceworker',timeout=15000)
+            def route(r):
+                url=r.request.url
+                if '/watch?' in url:r.fulfill(status=200,content_type='text/html',body=html)
+                elif '/fixture.mp4' in url:
+                    rng=r.request.headers.get('range','')
+                    if rng.startswith('bytes='):
+                        a,b=rng[6:].split('-');a=int(a or 0);b=min(int(b or len(data)-1),len(data)-1)
+                        r.fulfill(status=206,content_type='video/mp4',headers={'Accept-Ranges':'bytes','Content-Range':f'bytes {a}-{b}/{len(data)}'},body=data[a:b+1])
+                    else:r.fulfill(status=200,content_type='video/mp4',headers={'Accept-Ranges':'bytes'},body=data)
+                elif '/api/timedtext?' in url:
+                    if 'tlang=' in url:
+                        counts['site']+=1
+                        if 'tlang=en' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(english))
+                        else:r.fulfill(status=404,body='')
+                    else:r.fulfill(status=200,content_type='application/json',body=json.dumps(original))
+                elif '/watch/' in url:
+                    r.fulfill(status=200,content_type='text/html',body=html.replace('id=movie_player','class=watch-video').replace("<button class=ytp-subtitles-button aria-pressed=true>CC</button>","<div class=player-timedtext style='width:400px'>Eine fremde Sprache.</div>"))
+                else:r.fulfill(status=404,body='')
+            page.route('**/*',route)
+            page.goto('https://www.youtube.com/watch?v=fixture1')
+            page.wait_for_selector('#subtitle-mine-bar')
+            page.evaluate("fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3')")
+            page.wait_for_function("document.querySelector('video').readyState>=2")
+            def seek(t):page.evaluate("(t)=>document.querySelector('video').currentTime=t",t)
+            seek(1.5)
+            page.get_by_role('button',name='Mine gute',exact=True).wait_for()
+            row=page.locator('.sm-translation-line')
+            mode=page.get_by_role('combobox',name='Translation',exact=True)
+            assert not row.is_visible() and counts['site']==0
+            def choose(box,value):
+                index=box.locator('option').evaluate_all("(options,value)=>options.findIndex(o=>o.value===value)",value)
+                assert index>=0
+                box.click()
+                page.keyboard.press('Home')
+                for _ in range(index):page.keyboard.press('ArrowDown')
+                page.keyboard.press('Enter')
+                assert box.input_value()==value
+            choose(mode,'auto')
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='A good question.'")
+            assert counts['site']==1
+            assert page.locator('.sm-translation-origin').inner_text()=='Site captions'
+            assert page.locator('.sm-line').inner_text()=='Eine gute Frage.'
+            page.get_by_role('button',name='Mine gute',exact=True).click()
+            page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
+            assert worker.evaluate('received.at(-1).payload')=={'type':'mine','sentence':'Eine gute Frage.','expression':'gute','start':5,'end':9}
+            seek(3.5)
+            page.wait_for_function("document.querySelector('.sm-title').textContent.includes('Previous subtitle')")
+            assert page.locator('.sm-translation-text').inner_text()=='A good question.'
+            seek(4.5)
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='A new answer.'")
+            assert counts['site']==1
+            # Unsupported native target falls back only to local AI, and
+            # does not download the local model until an explicit click.
+            choose(page.get_by_role('combobox',name='Translate to'),'vi')
+            page.get_by_role('button',name='Prepare local AI',exact=True).wait_for()
+            assert counts['site']==2 and page.evaluate("document.documentElement.dataset.aiCreate===undefined")
+            page.get_by_role('button',name='Prepare local AI',exact=True).click()
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine neue Antwort.'")
+            assert page.locator('.sm-translation-origin').inner_text()=='Local AI'
+            assert page.evaluate('document.documentElement.dataset.aiCreate')=='1'
+            seek(1.5)
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine gute Frage.'")
+            seek(4.5)
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine neue Antwort.'")
+            assert page.evaluate('document.documentElement.dataset.aiCalls')=='2'
+            # A new language starts a local operation. Switch to an available
+            # site track before the old AI result arrives; it must never win.
+            choose(mode,'local')
+            choose(page.get_by_role('combobox',name='Translate to'),'fr')
+            page.wait_for_function("document.documentElement.dataset.aiCalls==='3'")
+            choose(page.get_by_role('combobox',name='Translate to'),'en')
+            choose(mode,'auto')
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='A new answer.'")
+            page.wait_for_timeout(250)
+            assert page.locator('.sm-translation-text').inner_text()=='A new answer.'
+            choose(mode,'off')
+            assert not row.is_visible()
+            page.wait_for_function("document.querySelector('.sm-translation-line').hidden")
+            page.reload()
+            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_function("document.querySelector('.sm-translation-controls select').value==='off'")
+            assert not page.locator('.sm-translation-line').is_visible()
+            # DOM-only streams have no reliable source metadata. Prompt for
+            # an explicit fallback language rather than guessing from UI locale.
+            page.goto('https://www.netflix.com/watch/123456')
+            page.get_by_role('button',name='Mine fremde',exact=True).wait_for()
+            choose(page.get_by_role('combobox',name='Translation',exact=True),'local')
+            choose(page.get_by_role('combobox',name='Translate to'),'vi')
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent.includes('Choose the source')")
+            choose(page.get_by_role('combobox',name='Source fallback',exact=True),'de')
+            page.get_by_role('button',name='Prepare local AI',exact=True).click()
+            page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine fremde Sprache.'")
+            assert not errors,errors
+            print('PASS translation actual unpacked Chromium: default off, native site track, exact original payload, held gap, one request, opt-in local setup, cached replay, persisted setting and DOM source fallback')
+        finally:context.close()
