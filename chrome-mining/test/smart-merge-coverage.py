@@ -71,4 +71,3 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         assert count()==280 and not errors,errors
         print('PASS Chromium: current-position first, 64-request cap, exact coverage, no seek spend, explicit continuation, retry without duplicate accepted rows, full persistent cache, clear and revision guards.')
       finally:ctx.close()
-

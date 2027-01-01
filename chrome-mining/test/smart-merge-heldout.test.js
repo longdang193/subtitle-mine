@@ -69,4 +69,3 @@ test('held-out: optional support selection and keep original survive cache round
  cached=cacheRoundTrip(cached);r=cached.find(x=>x.id===row.id);
  actual=M.materialize([r])[0];assert.equal(actual.text,bad);assert.equal(actual.start,f.pt[0]);assert.equal(actual.end,f.pt[1]);assert.equal(actual.words[0].time,f.pt[0]+.1);
 });
-
