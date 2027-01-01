@@ -58,7 +58,7 @@
       if(historySnapshot?.items===s.historyRows&&historySnapshot.version===resultVersion&&historySnapshot.prefs===prefs&&historySnapshot.lang===lang)
         return historySnapshot.results;
       let rows=null;
-      if(['auto','site'].includes(prefs.mode)&&!s.fragment){
+      if(['auto','site'].includes(prefs.mode)&&!s.fragment&&!s.smartMerged){
         rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
         if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
       }
@@ -185,7 +185,7 @@
       if(nativeCache){nativeCache=null;lastAlignment=null;resultVersion++}
     }
     function nativeTranslation(s){
-      if(s.fragment||!s.video){clearNativeCache();return ''}
+      if(s.fragment||!s.video||s.smartMerged){clearNativeCache();return ''}
       if(s.site==='youtube'){
         const requestKey=trackKey(s),found=trackBuffer.get(requestKey);
         if(found){siteRequests.delete(requestKey);return currentAlignment(found,s.cue)}
@@ -312,7 +312,7 @@
         const lang=T.code(s.language)||prefs.source;
         if(lang&&lang===prefs.target)return ()=>'';
         let rows=null;
-        if(['auto','site'].includes(prefs.mode)&&!s.fragment){
+        if(['auto','site'].includes(prefs.mode)&&!s.fragment&&!s.smartMerged){
           rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
           if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
         }

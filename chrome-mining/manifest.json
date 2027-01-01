@@ -26,6 +26,7 @@
         "https://www.youtube.com/*"
       ],
       "js": [
+        "page/smart-merge.js",
         "page/hook.js"
       ],
       "world": "MAIN",
@@ -60,6 +61,8 @@
         "data/translation.js",
         "data/translation-ui.js",
         "data/transcript-ui.js",
+        "data/smart-merge.js",
+        "data/smart-merge-ui.js",
         "content.js"
       ],
       "css": [

@@ -10,7 +10,7 @@ function harness(nativeStatus='ok',translation={mode:'off'}){
     id:'fixture',onMessage:{addListener:fn=>listener=fn},
     sendNativeMessage:(name,message)=>{
       calls.push({name,message});
-      return nativeStatus==='fail'?Promise.reject(new Error('missing')):Promise.resolve({status:nativeStatus});
+      return nativeStatus==='fail'?Promise.reject(new Error('missing')):Promise.resolve({status:nativeStatus,...(message.type==='smart_merge_context'?{fingerprint:'a'.repeat(32)}:{})});
     }
   }}});
   sandbox.importScripts=(...files)=>files.forEach(file=>vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),sandbox));
@@ -71,4 +71,16 @@ test('online payloads require explicit matching stored setting, exact envelope a
   assert.equal(await h.send({...m,payload:{...online,target:'vi'}}),'disabled');
   assert.equal(await h.send(m,{...sender,frameId:2}),'invalid_context');
   assert.equal(h.calls.length,1);
+});
+
+
+test('smart merge requires a current video-scoped native fingerprint session and rejects stale or ended consent',async()=>{
+ const h=harness(),token='smart-merge-test',watchUrl=origin+'/watch?v=fixture1',fingerprint='a'.repeat(32);
+ const context={watchUrl,smartMergeSession:token,payload:{type:'smart_merge_context'}};
+ const batch={watchUrl,smartMergeSession:token,payload:{type:'smart_merge',fingerprint,language:'de',context:'',items:[{id:0,primary:'Hallo.',support:'Hallo!'}]}};
+ assert.equal(await h.send(batch),'invalid_context');assert.equal(h.calls.length,0);
+ assert.equal(await h.send(context),'ok');assert.equal(await h.send({...batch,smartMergeSession:'wrong-session'}),'invalid_context');assert.equal(await h.send({...batch,watchUrl:origin+'/watch?v=fixture2'}),'invalid_context');
+ assert.equal(await h.send({...batch,payload:{...batch.payload,fingerprint:'b'.repeat(32)}}),'invalid_context');assert.equal(await h.send(batch),'ok');assert.equal(h.calls.length,2);
+ assert.equal(await h.send({...context,payload:{type:'smart_merge_end'}}),'ok');assert.equal(await h.send(batch),'invalid_context');assert.equal(h.calls.length,2);
+ assert.equal(await h.send(context,{...sender,tab:{id:42,url:origin+'/watch?v=other'}}),'invalid_context');
 });
