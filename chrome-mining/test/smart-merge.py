@@ -319,6 +319,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         review_regressions()
         native_regressions()
         review_load_regressions()
+        source_priority_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()
