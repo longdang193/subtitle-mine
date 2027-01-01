@@ -104,6 +104,7 @@ class AiActionsTest {
         assertEquals("listen_first", setting("study_play_mode", "Listen first"))
         assertEquals("dictation", setting("study_play_mode", "Dictation"))
         assertEquals("pause_after_line", setting("study_play_mode", "pause after each line"))
+        assertEquals("pause_after_sentence", setting("study_play_mode", "pause after each sentence"))
         assertEquals("normal", setting("study_play_mode", "off"))
         assertEquals("shadowing", setting("study_play_mode", "Shadowing"))
         assertEquals("shadowing", setting("study_play_mode", "say it back"))

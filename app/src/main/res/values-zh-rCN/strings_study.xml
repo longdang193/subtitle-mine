@@ -8,6 +8,8 @@
     <string name="study_play_mode_normal_description">视频照常播放。</string>
     <string name="study_play_mode_pause_after">每行之后暂停</string>
     <string name="study_play_mode_pause_after_description">每行字幕结束时暂停。按播放进入下一行。</string>
+    <string name="study_play_mode_pause_sentence">每句话后暂停</string>
+    <string name="study_play_mode_pause_sentence_description">每句话结束时暂停。无法确定句子边界时，在每行结束时暂停。按播放继续。</string>
     <string name="study_play_mode_read_first">先读</string>
     <string name="study_play_mode_read_first_description">在每行开头停下，让你先读再听。</string>
     <string name="study_play_mode_listen_first">先听</string>

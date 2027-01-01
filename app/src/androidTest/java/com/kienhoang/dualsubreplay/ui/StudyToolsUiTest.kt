@@ -85,6 +85,21 @@ class StudyToolsUiTest {
     }
 
     @Test
+    fun sentencePauseModeIsSelectableAndStoredSeparatelyFromLinePause() {
+        showSettings()
+        composeRule.onNodeWithTag("study_play_mode_pause_after_sentence").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(StudyPlayMode.PAUSE_AFTER_SENTENCE, readStudySettings(preferences).playMode)
+        }
+        composeRule.onNodeWithText("Pause after each sentence").assertIsDisplayed()
+        saveUiEvidence("study-pause-after-sentence")
+        composeRule.onNodeWithTag("study_play_mode_pause_after_line").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(StudyPlayMode.PAUSE_AFTER_LINE, readStudySettings(preferences).playMode)
+        }
+    }
+
+    @Test
     fun repeatEachLineOffersForever() {
         showSettings()
         composeRule.onNodeWithTag("study_play_mode_repeat_line").performScrollTo().performClick()

@@ -79,7 +79,14 @@ internal fun StudyControls(
                         expanded = false
                     }) { Text(stringResource(R.string.practice_phrase)) }
                 }
-                val modes = listOf(StudyPlayMode.NORMAL, StudyPlayMode.PAUSE_AFTER_LINE, StudyPlayMode.REPEAT_LINE, StudyPlayMode.SHADOWING)
+                val modes =
+                    listOf(
+                        StudyPlayMode.NORMAL,
+                        StudyPlayMode.PAUSE_AFTER_LINE,
+                        StudyPlayMode.PAUSE_AFTER_SENTENCE,
+                        StudyPlayMode.REPEAT_LINE,
+                        StudyPlayMode.SHADOWING,
+                    )
                 modes.forEach { mode ->
                     val times = if (mode == StudyPlayMode.REPEAT_LINE) listOf(2, 3) else listOf(1)
                     times.forEach { count ->

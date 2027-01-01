@@ -563,6 +563,8 @@ internal class StudyPlaybackDriver {
         return when (mode) {
             StudyPlayMode.LISTEN_FIRST -> if (tick.settings.listenFirstReplay) listenAgain(tick, line) else StudyAction.Pause
             StudyPlayMode.PAUSE_AFTER_LINE, StudyPlayMode.DICTATION -> StudyAction.Pause
+            StudyPlayMode.PAUSE_AFTER_SENTENCE ->
+                StudyAction.Pause.takeIf { pauseReplay || tick.segments[line].endsStudySentence() }
             StudyPlayMode.NEW_WORD_LINES -> StudyAction.Pause.takeIf { line in tick.newWordLines || pauseReplay }
             StudyPlayMode.READ_FIRST -> readNext(tick.segments, line + 1) ?: StudyAction.Pause
             StudyPlayMode.REPEAT_LINE -> repeat(tick, line)
@@ -745,6 +747,11 @@ internal fun lineAtOrBefore(
     }
     return candidate
 }
+
+/** Short display rows carry their parent sentence; only its final row is a listening stop.
+ * A whole sentence (or an ungrouped source cue) has no slice and keeps its existing boundary.
+ */
+internal fun SubtitleSegment.endsStudySentence(): Boolean = sentence?.let { it.index == it.cuts.size } ?: true
 
 /** Where line [index] stops being the line heard: its end, or the next line's start when that comes first. */
 internal fun lineBoundary(

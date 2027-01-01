@@ -7,6 +7,8 @@
     <string name="study_play_mode_normal_description">Video həmişəki kimi oynayır.</string>
     <string name="study_play_mode_pause_after">Hər sətirdən sonra dayan</string>
     <string name="study_play_mode_pause_after_description">Hər altyazı sətri bitəndə dayanır. Növbəti sətir üçün oynat düyməsinə basın.</string>
+    <string name="study_play_mode_pause_sentence">Hər cümlədən sonra dayan</string>
+    <string name="study_play_mode_pause_sentence_description">Hər cümlənin sonunda, cümlə sərhədləri məlum deyilsə, hər sətrin sonunda dayanır. Davam etmək üçün oynat düyməsinə basın.</string>
     <string name="study_play_mode_read_first">Əvvəl oxu</string>
     <string name="study_play_mode_read_first_description">Hər sətrin əvvəlində dayanır ki, onu eşitməzdən əvvəl oxuya biləsiniz.</string>
     <string name="study_play_mode_listen_first">Əvvəl dinlə</string>
