@@ -8,7 +8,12 @@
   // Keep the live region accessible and reveal its details with the existing
   // Change control. Never collapse work in progress, errors or a
   // capped result that still exposes Review more and coverage information.
-  const collapseStatus=(active,settingsOpen,error)=>!!active&&!active.limited&&!settingsOpen&&!error;
+  const alignmentWarning=saved=>!!(saved?.lowConfidence||saved?.alignmentCoverage?.skippedBlocks||saved?.alignmentCoverage?.ambiguousPrimary||saved?.verifiedPair&&!saved.legacy&&!saved.alignmentCoverage);
+  const collapseStatus=(active,settingsOpen,error)=>!!active&&!active.limited&&!settingsOpen&&!error&&!alignmentWarning(active);
+  function alignmentStatus(saved,cached){
+    const a=saved.alignmentCoverage;if(!a)return cached&&saved.single===false||saved.verifiedPair&&!saved.legacy?' · Alignment coverage not recorded for this saved result':'';
+    return (a.skippedBlocks?` · Alignment skipped ${a.skippedPrimary} primary cues in ${a.skippedBlocks} block${a.skippedBlocks===1?'':'s'} (work limit or ambiguity); originals retained automatically`:'')+(a.ambiguousPrimary?` · ${a.ambiguousPrimary} additional primary cues had source alternatives that could not be safely attributed; originals retained automatically`:'');
+  }
   const maxBatches=64,checkpointLimit=2*1024*1024;
   // Retry identity is an opaque in-memory token, not a reference to the plan:
   // clearing the cache can release all caption data while still preventing a
@@ -94,7 +99,7 @@
       row.classList.toggle('sm-merge-quiet',collapseStatus(active,!box.hidden,note.classList.contains('sm-error')));
       change.setAttribute('aria-expanded',String(!box.hidden));
     }
-    function status(text,error=false){if(note.textContent!==text)note.textContent=text;note.classList.toggle('sm-error',error);syncStatusVisibility()}
+    function status(text,error=false){if(note.textContent!==text)note.textContent=text;note.classList.toggle('sm-error',error);note.classList.toggle('sm-warning',!error&&alignmentWarning(active));syncStatusVisibility()}
     function clearReview(){review.hidden=true;reviewChoices.replaceChildren();reviewEdit.value='';reviewStatus.textContent='';choice=''}
     function invalidate(text='Original captions. Select Smart Merge to start again.',preserve=false){
       if(!mode||!consent){if(!preserve)lastChoice=null;return}if(preserve&&catalog)lastChoice={id:consent.id,sourceKey:consent.sourceKey,audioKey:catalog.audioKey,primary:primary.value,support:support.value,title:title.value,glossary:glossary.value,all:reviewAll.checked,uploads:new Map(uploads)};else lastChoice=null;checkpoint=null;retryIntent=retrySelection=null;stopRun();consent=null;firstAudioKey=null;catalog=null;active=null;uploads.clear();mode.value='original';box.hidden=true;row.hidden=preserve;change.hidden=reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;clearReview();restore();status(text);}
@@ -218,6 +223,11 @@
       if(!valid(epoch))throw Error('cancelled');
       await checkLive(epoch,left,right);
       const label=left.label+(right?' + '+right.label:'');
+      // Cache entries are keyed by both source hashes, but older schemas may
+      // not carry diagnostics. Never infer zero from an absent record, and
+      // preserve the rendered text/manual edits if a diagnostic mismatch is
+      // encountered. Pruning support gaps keeps every primary cue ID intact.
+      function checkCachedCoverage(saved){saved.verifiedPair=verifiedPair;if(!verifiedPair||saved.alignmentCoverage?.primaryCues!==left.rows.length)delete saved.alignmentCoverage}
       const revisions=JSON.stringify([left.key,left.bindingRevision??null,right?.key,right?.bindingRevision??null]);
       const canResume=(token=null)=>cacheAtStart===cacheGeneration&&matchesCheckpoint(checkpoint,cacheAtStart,key,revisions,token);
       // An exact accepted/paused checkpoint is authoritative even on a
@@ -257,10 +267,10 @@
         // A cross-tab clear receipt can reach us before its storage event.
         // Never revive an in-memory result with a different known token.
         if(cached&&(Date.now()-cached.created>C.ttl||token&&C.token(cached.cacheToken)&&cached.cacheToken!==token)){cache.delete(lookupKey);cached=null}
-        if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.cacheToken=token??cached.cacheToken;cached.label=label;cached.single=single;cached.legacy=lookupKey!==key;remember(cached);endNative();activate(cached,true);if(token&&stored.status==='miss')persist(cached);return}
+        if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);checkCachedCoverage(cached);cached.cacheToken=token??cached.cacheToken;cached.label=label;cached.single=single;cached.legacy=lookupKey!==key;remember(cached);endNative();activate(cached,true);if(token&&stored.status==='miss')persist(cached);return}
         if(token&&allowed(stored)&&stored.entry?.key===lookupKey&&stored.entry.fingerprint===fingerprint&&stored.entry.result?.lang===catalog.language&&Number.isFinite(stored.entry.created)&&Date.now()-stored.entry.created<=C.ttl){
           cached=C.decode(stored.entry.result,{key:lookupKey,fingerprint,created:stored.entry.created,label,cacheToken:token,storageStatus:'saved locally',legacy:lookupKey!==key});
-          if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.single=single;remember(cached);endNative();activate(cached,true);return}
+          if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);checkCachedCoverage(cached);cached.single=single;remember(cached);endNative();activate(cached,true);return}
         }
         // Bad or expired newer entries do not hide an independently valid
         // earlier exact result. For a matching old receipt, explicit Clear
@@ -310,7 +320,7 @@
       if(!valid(epoch))throw Error('cancelled');endNative();const limited=completed.size<batches.length,coverage=coverageInfo(progress);progress.paused=limited;
       if(!limited||cacheAtStart!==cacheGeneration){if(checkpoint===progress)checkpoint=null}
       if(!limited||checkpoint!==progress)for(const r of result.rows)delete r.evidence;
-      const keep=cacheAtStart===cacheGeneration,saved={single,key,fingerprint,created:Date.now(),cacheToken:keep?cacheToken:null,rows:result.rows,lang:catalog.language,label,limited,coverage,lowConfidence:!!right&&!result.align.confident,storageStatus:keep?(cacheToken?'':'session cache only'):'cache cleared'};
+      const keep=cacheAtStart===cacheGeneration,saved={single,verifiedPair,alignmentCoverage:result.alignmentCoverage,key,fingerprint,created:Date.now(),cacheToken:keep?cacheToken:null,rows:result.rows,lang:catalog.language,label,limited,coverage,lowConfidence:!!right&&!result.align.confident,storageStatus:keep?(cacheToken?'':'session cache only'):'cache cleared'};
       phase='display';remember(saved,keep&&!limited);activate(saved,false);if(keep)persist(saved);
     }
     function updateCoverage(force=false){
@@ -324,7 +334,7 @@
     function showActive(saved,cached){
       const c=saved.coverage,canContinue=!!(saved.limited&&checkpoint?.result.rows===saved.rows&&checkpoint.paused);
       more.hidden=!canContinue;
-      status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.single?' · single-track suggestions only; original words kept automatically':'')+(saved.lowConfidence?' · timing uncertain, only locally verified gaps filled':'')+(c?` · AI reviewed ${c.reviewed.size}/${c.eligible.size} eligible cues`:'')+(c?.manual?` · ${c.manual} optional manual decisions`:'')+(saved.limited?` · AI review cap reached; ${c?.pending??0} eligible cues pending`+(canContinue?' · continue only on request':' · progress cannot be resumed'): '')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:'')+(saved.legacy?' · earlier conservative result':'')+' · Switch to Original anytime.');updateCoverage(true);
+      status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.single?' · single-track suggestions only; original words kept automatically':'')+(saved.lowConfidence?' · timing uncertain, only locally verified gaps filled':'')+alignmentStatus(saved,cached)+(c?(c.eligible.size?` · AI reviewed ${c.reviewed.size}/${c.eligible.size} eligible cues`:' · No eligible cues queued for AI review'):'')+(c?.manual?` · ${c.manual} optional manual decisions`:'')+(saved.limited?` · AI review cap reached; ${c?.pending??0} eligible cues pending`+(canContinue?' · continue only on request':' · progress cannot be resumed'): '')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:'')+(saved.legacy?' · earlier conservative result':'')+' · Switch to Original anytime.');updateCoverage(true);
     }
     function activate(saved,cached){active=saved;saved.cachedReuse=cached;saved.selectionIdentity=selectionIdentity();install(M.materialize(saved.rows),saved.lang,saved.key);box.hidden=true;row.hidden=false;change.hidden=false;retry.hidden=true;showActive(saved,cached);updateReview()}
     function updateReview(){if(!active)return;reviewButton.hidden=!active.rows.some(r=>r.review);if(!review.hidden)drawReview()}
@@ -364,5 +374,5 @@
     }
     return {build,invalidate,updateCoverage};
   }
-  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks,pendingBatches,coverageInfo,displayedCoverage,matchesCheckpoint,collapseStatus};
+  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks,pendingBatches,coverageInfo,displayedCoverage,matchesCheckpoint,collapseStatus,alignmentStatus};
 })();

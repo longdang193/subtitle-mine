@@ -198,16 +198,17 @@
     return {pairs:output.reverse(),cells};
   }
   function sequenceAlignment(a,b){
-    const anchors=sequenceAnchors(a,b),out=[];let fromA=0,fromB=0,offset=0,cells=0,skipped=0;
+    const anchors=sequenceAnchors(a,b),out=[];let fromA=0,fromB=0,offset=0,cells=0,skipped=0,skippedPrimary=0;
     for(const anchor of [...anchors,{i:a.length,j:b.length,d:offset,terminal:true}]){
       const bias=anchor.terminal?offset:fromA&&Math.abs(offset-anchor.d)<=3?(offset+anchor.d)/2:anchor.d;
       const block=sequenceBlock(a,b,fromA,anchor.i,fromB,anchor.j,bias,sequenceLimits.cells-cells);
-      if(block){for(const pair of block.pairs)out.push(pair);cells+=block.cells;if(block.skipped)skipped++}else skipped++;
+      if(block){for(const pair of block.pairs)out.push(pair);cells+=block.cells}
+      if(!block||block.skipped){skipped++;skippedPrimary+=anchor.i-fromA}
       if(anchor.terminal)break;
       out.push({i:anchor.i,k:1,j:anchor.j,l:1,score:1,primary:a[anchor.i].text,support:b[anchor.j].text,anchor:true});
       fromA=anchor.i+1;fromB=anchor.j+1;offset=anchor.d;
     }
-    return {pairs:out,cells,skipped,anchors:anchors.length};
+    return {pairs:out,cells,skipped,skippedPrimary,anchors:anchors.length};
   }
   function plan(primary,support,{verified=false,language="",glossary=""}={}){
     const a=clean(primary),b=support?.length?clean(support):[],align=alignment(a,b),out=a.map((r,id)=>({id,primary:r,support:'',reason:'',start:r.start,end:r.end,text:r.text}));
@@ -238,7 +239,7 @@
       if(resolvedSupport.has(x.sourceIndex))continue;
       while(i<a.length&&a[i].end<=x.start+.06)i++;
       const hits=[];for(j=i;j<a.length&&a[j].start<x.end-.06;j++){
-        if(j-i>64){const fallback=out.slice(0,a.length);return {align:{...align,confident:false},rows:verified&&b.length?overlaySequence(a,b,fallback,language):fallback}};if(Math.min(a[j].end,x.end)-Math.max(a[j].start,x.start)>.08)hits.push(j);
+        if(j-i>64){const fallback=out.slice(0,a.length);return {align:{...align,confident:false},...(verified&&b.length?overlaySequence(a,b,fallback,language):{rows:fallback})}};if(Math.min(a[j].end,x.end)-Math.max(a[j].start,x.start)>.08)hits.push(j);
       }
       if(hits.length){
         // A nonmatching cue that straddles an anchor is ambiguous; never clip
@@ -295,7 +296,7 @@
       if(owner.has(h)||out[h].support)continue;
       out[h].support=supportRow.text;out[h].supportRow=supportRow;out[h].reason='source-expansion';out[h].evidence=evidence;
     }
-    return {align,rows:(verified&&b.length?overlaySequence(a,b,out,language):out).sort((x,y)=>x.start-y.start||x.id-y.id)};
+    const planned=verified&&b.length?overlaySequence(a,b,out,language):{rows:out};planned.rows.sort((x,y)=>x.start-y.start||x.id-y.id);return {align,...planned};
   }
   // Text-only evidence cannot distinguish real words from transcription typos
   // (leben/kleben, for example). Only whitespace/NFC and a terminal sentence
@@ -545,7 +546,12 @@
     const starts=retained.map(r=>Math.min(r.start,r.supportRow?.start??r.start)),ends=retained.map(r=>Math.max(r.end,r.supportRow?.end??r.end));
     let last=-Infinity;const right=new Array(retained.length);let next=Infinity;for(let i=retained.length-1;i>=0;i--){right[i]=next;next=Math.min(next,starts[i])}
     for(let i=0;i<retained.length;i++){const r=retained[i];if(r.reason==='source-expansion'&&r.supportRow&&(last>starts[i]||right[i]<ends[i])){delete r.supportRow;r.reason='sequence'}last=Math.max(last,ends[i])}
-    return retained;
+    // Count only paired source alternatives that could not safely be
+    // attributed to the primary cues; ordinary exact matches and explicit
+    // unmatched primary rows are not ambiguity. Work-budget-aborted blocks
+    // are a separate, disjoint count. These diagnostics do not admit text.
+    let ambiguousPrimary=0;for(const p of sequence.pairs)if(p.k&&p.l)for(let h=p.i;h<p.i+p.k;h++)if(!rows[h].support)ambiguousPrimary++;
+    return {rows:retained,alignmentCoverage:{primaryCues:a.length,skippedBlocks:sequence.skipped,skippedPrimary:sequence.skippedPrimary,ambiguousPrimary}};
   }
   function independentNameEvidence(a,b,h,other,agreed,language,aliases,contradictions){
     const p=a[h],q=b[other.sourceIndex],primary=identity(p.text),support=identity(q.text);
