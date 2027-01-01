@@ -56,16 +56,17 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
           page.get_by_role('combobox',name='Supporting track').press('End')
           if expect_failure:wait_error('provider_error')
           else:active()
-        change=page.get_by_role('button',name='Change',exact=True);status_row=page.locator('.sm-merge-status')
+        change=page.get_by_role('button',name='Change',exact=True);status_row=page.locator('.sm-merge-status');hide=page.get_by_role('button',name='Hide status',exact=True)
         def collapsed():return status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')&&e.getBoundingClientRect().height<=1")
         def assert_compact_success():
-          assert collapsed() and change.is_visible() and change.get_attribute('aria-expanded')=='false'
+          assert collapsed() and change.is_visible() and change.get_attribute('aria-expanded')=='false' and not hide.is_visible()
           assert change.evaluate("e=>!!e.closest('.sm-head-controls')")
           assert status.evaluate("e=>e.getAttribute('role')==='status'&&!e.closest('[hidden]')") # live announcement stays accessible
           before=count();change.press('Enter');assert not collapsed() and change.get_attribute('aria-expanded')=='true';assert status_row.evaluate('e=>e.getBoundingClientRect().height>1')
           assert page.get_by_role('combobox',name='Primary track').is_visible();change.press('Enter');assert collapsed() and change.get_attribute('aria-expanded')=='false';assert count()==before
         retry=page.get_by_role('button',name='Retry',exact=True)
-        def wait_error(code):page.wait_for_function("code=>document.querySelector('.sm-merge-note').textContent.includes(code)",arg=code,timeout=30000)
+        def wait_error(code):
+          page.wait_for_function("code=>document.querySelector('.sm-merge-note').textContent.includes(code)",arg=code,timeout=30000);assert not hide.is_visible()
         def set_value(name,value):worker.evaluate("([key,value])=>{globalThis[key]=value}",[name,value])
         def failed_continuation(video):
           before=count();start(video);assert count()==before+64 and more.is_visible()
@@ -144,7 +145,7 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         if '--cache-race-only' in sys.argv:
           competing_cache_regressions();assert not errors,errors;raise SystemExit(0)
         start();assert count()==64 and 630 in calls()[0]['ids'];assert len({i for c in calls() for i in c['ids']})==512
-        assert '512/1206 eligible cues' in status.inner_text() and 'cap reached' in status.inner_text() and 'suggestions only' in status.inner_text();assert '1/1' in coverage.inner_text();assert more.is_visible() and not collapsed() and change.is_visible()
+        assert '512/1206 eligible cues' in status.inner_text() and 'cap reached' in status.inner_text() and 'suggestions only' in status.inner_text();assert '1/1' in coverage.inner_text();assert more.is_visible() and not collapsed() and change.is_visible() and not hide.is_visible()
         if '--compact-status-only' in sys.argv:page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-partial-status.png'))
         assert worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1?.entries.length??0)")==0
         seek(20.3);page.wait_for_function("document.querySelector('.sm-merge-coverage').textContent.includes('0/1')");assert count()==64
