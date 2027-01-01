@@ -19,6 +19,8 @@ body={'events':[
     {'tStartMs':10100,'dDurationMs':500,'segs':[{'utf8':'Hallo.'}]},
     {'tStartMs':10600,'dDurationMs':1400,'segs':[{'utf8':'Guten Morgen.'}]},
     {'tStartMs':12000,'dDurationMs':1000,'segs':[{'utf8':'Bis bald.'}]}]}
+ordinal_chunks=['Am','19.','Januar kommt er zur\u00fcck.','Wir sprechen z.','B.','\u00fcber Autos.']
+ordinal_body={'events':[{'tStartMs':1000+2000*i,'dDurationMs':1500,'segs':[{'utf8':text}]} for i,text in enumerate(ordinal_chunks)]}
 with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(root/'build'/'chrome-mining',ext)
     (ext/'background.js').write_text("""globalThis.received=[];chrome.runtime.onMessage.addListener((message,sender,reply)=>{received.push(message);reply({status:'ok'})});""",encoding='utf-8')
@@ -40,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
                         a,b=rng[6:].split('-');a=int(a or 0);b=min(int(b or len(data)-1),len(data)-1)
                         r.fulfill(status=206,content_type='video/mp4',headers={'Accept-Ranges':'bytes','Content-Range':f'bytes {a}-{b}/{len(data)}'},body=data[a:b+1])
                     else:r.fulfill(status=200,content_type='video/mp4',headers={'Accept-Ranges':'bytes'},body=data)
-                elif '/api/timedtext?' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(body))
+                elif '/api/timedtext?' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(ordinal_body if "v=ordinalfixture" in url else body))
                 else:r.fulfill(status=404,body='')
             ctx.route('**/*',route)
             page.goto('https://www.youtube.com/watch?v=listening1')
@@ -170,6 +172,31 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
             assert mode.input_value()=='sentence' and not note.inner_text().startswith('Paused after')
             seek(.9);play();until(3)
             assert not page.evaluate("document.querySelector('video').paused")
+            # Exact Android #22 six timed cues on the Chrome entry point.
+            page.goto('https://www.youtube.com/watch?v=ordinalfixture')
+            page.wait_for_selector('#subtitle-mine-bar')
+            page.evaluate("fetch('/api/timedtext?v=ordinalfixture&lang=de&fmt=json3')")
+            page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')")
+            assert mode.input_value()=='sentence'
+            page.evaluate("document.querySelector('video').playbackRate=2")
+            panel=page.locator('.sm-sentence-line,.sm-line')
+            seek(1.05);play();paused_at(6.5,ordinal_chunks[2])
+            assert panel.all_text_contents()==ordinal_chunks[:3]
+            page.keyboard.press('Control+Space');page.wait_for_function("!document.querySelector('video').paused&&document.querySelector('video').currentTime<2")
+            paused_at(6.5,ordinal_chunks[2])
+            assert panel.all_text_contents()==ordinal_chunks[:3]
+            page.keyboard.press('Space');paused_at(12.5,ordinal_chunks[-1])
+            assert panel.all_text_contents()==ordinal_chunks[3:]
+            page.get_by_role('button',name='Replay subtitle').click();page.wait_for_function("!document.querySelector('video').paused&&document.querySelector('video').currentTime<8")
+            paused_at(12.5,ordinal_chunks[-1])
+            assert panel.all_text_contents()==ordinal_chunks[3:]
+            # Pause after chunk must retain all six raw boundaries; changing mode
+            # must remove accumulated history and replay only one held cue.
+            mode.press('ArrowUp');seek(1.05);play();paused_at(2.5,ordinal_chunks[0])
+            for i,text in enumerate(ordinal_chunks[1:],1):
+                page.keyboard.press('Space');paused_at(2.5+2*i,text)
+                assert panel.all_text_contents()==[text]
+            mode.press('End')
             # Native TextTrack path through the same shared control.
             page.goto('https://www.netflix.com/watch/1234567')
             page.wait_for_selector('#subtitle-mine-bar')

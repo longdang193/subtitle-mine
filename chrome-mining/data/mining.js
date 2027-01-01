@@ -17,7 +17,43 @@
   // Groups only contiguous actual captions. Preserve each displayed cue's position
   // in the joined source, including repeated identical words. A gap or missing
   // sentence-ending punctuation falls back to the actual cue.
-  const completeSentence=sentence=>/[.!?。！？…][\p{Pe}\p{Pf}"'”’]*$/u.test(sentence);
+  // Intl.Segmenter supplies locale-aware candidate cuts but treats some dotted
+  // initials and German ordinals as sentences. Check those cuts against bounded
+  // original context, including adjacent subtitle cues (Android parity).
+  const terminal=/([.!?\u3002\uff01\uff1f\u2026]+)[\p{Pe}\p{Pf}\p{Pi}"'`\u00ab\u00bb]*$/u;
+  const abbreviations=new Set(['dr','prof','mr','mrs','ms','nr','bzw','ca','etc','vs','usw']);
+  const germanMonths=new Set(['januar','februar','m\u00e4rz','april','mai','juni','juli','august','september','oktober','november','dezember']);
+  const ordinalLead=/(?:^|\s)(?:am|im|zum|vom|beim|der|die|das|den|dem|des|ein(?:e[rmns]?)?|mein(?:e[rmns]?)?|sein(?:e[rmns]?)?|ihr(?:e[rmns]?)?)\s+\d+$/iu;
+  function completeSentence(sentence,next='',lang='') {
+    const mark=terminal.exec(sentence);
+    if(!mark)return false;
+    if(/[!?\u3002\uff01\uff1f]/u.test(mark[1]))return true;
+    if(mark[1]!=='.')return false; // Ellipses alone do not prove a sentence ended.
+    const left=sentence.slice(Math.max(0,mark.index-96),mark.index).trimEnd();
+    const right=next.slice(0,96).trimStart();
+    const token=left.match(/\p{L}+$/u)?.[0]||'';
+    const lower=token.toLowerCase();
+    if(abbreviations.has(lower)||lower.endsWith('str')&&/^\d/u.test(right))return false;
+    if([...token].length===1&&(/(?:^|[^\p{L}\p{N}])\p{L}\.\s*\p{L}$/u.test(left)||/^\p{L}\.(?:\s|$)/u.test(right)))return false;
+    if(/^de(?:-|$)/i.test(lang)&&/\d$/u.test(left)){
+      const word=right.match(/^\p{L}+/u)?.[0];
+      if(word&&(/^\p{Ll}/u.test(word)||germanMonths.has(word.toLowerCase())||ordinalLead.test(left)||/^\d{1,3}$/u.test(left)))return false;
+    }
+    return true;
+  }
+  function* sentenceRanges(text,sentences,lang){
+    let start=0;
+    for(const row of sentences.segment(text)){
+      const end=row.index+row.segment.length;
+      const sentence=text.slice(start,end).trim();
+      if(!sentence)continue;
+      const complete=completeSentence(sentence,text.slice(end,end+96),lang);
+      if(complete||end===text.length){
+        yield {sentence,start:start+text.slice(start,end).indexOf(sentence),complete};
+        start=end;
+      }
+    }
+  }
   function miningCues(pieces, lang) {
     const groups = [];
     let group = [], length = 0;
@@ -41,11 +77,8 @@
         const start=text.length; text+=cue.text; return {cue,start,end:text.length,parts:[]};
       });
       let cursor=0;
-      for(const row of sentences.segment(text)) {
-        const sentence=row.segment.trim();
-        if(!sentence) continue;
-        const start=row.index+row.segment.indexOf(sentence), end=start+sentence.length;
-        const complete=completeSentence(sentence);
+      for(const {sentence,start,complete} of sentenceRanges(text,sentences,lang||'')) {
+        const end=start+sentence.length;
         while(cursor<positions.length && positions[cursor].end<=start) cursor++;
         for(let i=cursor;i<positions.length && positions[i].start<end;i++) {
           const p=positions[i], left=Math.max(start,p.start), right=Math.min(end,p.end);
@@ -53,7 +86,8 @@
           const raw=text.slice(left,right), part=raw.trim(); if(!part) continue;
           const from=left+raw.indexOf(part), to=from+part.length;
           p.parts.push({from:from-p.start,text:part,
-            sentence:complete?sentence:part,offset:complete?from-start:0});
+            sentence:complete?sentence:part,offset:complete?from-start:0,
+            ...(!complete&&terminal.test(part)?{incomplete:true}:{})});
         }
       }
       for(const {cue,parts} of positions) {

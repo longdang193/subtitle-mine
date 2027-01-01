@@ -111,3 +111,33 @@ test('replay starts the entire same sentence occurrence only in sentence mode',(
   assert.equal(overlap[replay(overlap,1,'sentence')].start,3);
   assert.equal(overlap[replay(overlap,1,'chunk')].start,3);
 });
+
+
+test('Android #22 six-cue ordinal and abbreviation fixture shares sentence pause, panel and replay boundaries',()=>{
+  const texts=['Am','19.','Januar kommt er zur\u00fcck.','Wir sprechen z.','B.','\u00fcber Autos.'];
+  const raw=texts.map((text,i)=>row(1+i*2,2.5+i*2,text));
+  const cues=SubtitleMine.miningCues(raw,'de');
+  assert.deepEqual(plan(raw,cues),{chunk:[2.5,4.5,6.5,8.5,10.5,12.5],sentence:[6.5,12.5]});
+  assert.deepEqual(cues.map(c=>c.text),texts);
+  assert.equal(cues[1].sentence,texts.slice(0,3).join(' '));
+  assert.deepEqual(SubtitleMine.selectedPayload(cues[1],0,2),{type:'mine',sentence:texts.slice(0,3).join(' '),expression:'19',start:3,end:5});
+  const panel=SubtitleMineListening.createPanel();
+  assert.deepEqual(cues.map((_,i)=>panel.sample(cues,i,true)),[0,0,0,3,3,3]);
+  assert.deepEqual(cues.map((_,i)=>SubtitleMineListening.replayIndex(cues,i,'sentence')),[0,0,0,3,3,3]);
+  assert.deepEqual(cues.map((_,i)=>SubtitleMineListening.replayIndex(cues,i,'chunk')),[0,1,2,3,4,5]);
+});
+test('dot disambiguation preserves actual numbers and letter ends, quotes, decimals and incomplete ellipses',()=>{
+  const whole=['Am 19. Januar kommt er zur\u00fcck.','Das ist das 1. Kapitel.','1. Kapitel: Wir lernen.','Wir sprechen z. B. \u00fcber Autos.','Dr. Meyer kommt morgen.','Er wohnt in der Hauptstr. 12.','Dr. Meyer sagt: 3.5 ist richtig.'];
+  for(const sentence of whole){
+    const raw=[row(1,5,sentence)],cues=SubtitleMine.miningCues(raw,'de');
+    assert.deepEqual(cues.map(c=>c.sentence),[sentence]);
+    assert.deepEqual(plan(raw,cues).sentence,[5]);
+  }
+  for(const [text,expected] of [['Er ist 19. Morgen kommt er zur\u00fcck.',['Er ist 19.','Morgen kommt er zur\u00fcck.']],['Das ist Vitamin A. Vitamin B fehlt.',['Das ist Vitamin A.','Vitamin B fehlt.']],['\u201eJa!\u201c Danach geht er.',['\u201eJa!\u201c','Danach geht er.']]]){
+    const raw=[row(1,5,text)],cues=SubtitleMine.miningCues(raw,'de');
+    assert.deepEqual(cues.map(c=>c.sentence),expected);
+    assert.deepEqual(plan(raw,cues).sentence,[cues[0].end,5]);
+  }
+  const raw=['Wir lernen','mit Dr.','M\u00fcller...','bis morgen'].map((text,i)=>row(1+i*2,2.5+i*2,text));
+  assert.deepEqual(plan(raw,SubtitleMine.miningCues(raw,'de')).sentence,[]);
+});

@@ -15,7 +15,7 @@
     const sentence=[];let g=0;
     for(const cue of cues){
       while(g<groups.length&&groups[g].end<cue.end)g++;
-      if(!cue.nativeOnly&&groups[g]&&!groups[g].overlap&&cue.offset+cue.text.length===cue.sentence.length&&
+      if(!cue.nativeOnly&&!cue.incomplete&&groups[g]&&!groups[g].overlap&&cue.offset+cue.text.length===cue.sentence.length&&
         SubtitleMine.completeSentence(cue.sentence)&&cue.end>cue.start)sentence.push(cue.end);
     }
     return {chunk:groups.map(g=>g.end),sentence};
