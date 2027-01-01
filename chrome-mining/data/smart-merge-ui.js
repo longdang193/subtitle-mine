@@ -8,6 +8,22 @@
   const phases=new Set(['catalog','primary','support','alignment','bridge','cache','AI review','display']);
   const fault=(code,stage)=>Object.assign(Error(Object.hasOwn(statuses,code)?code:'unexpected'),{stage});
   function errorMessage(error,phase){const code=Object.hasOwn(statuses,error?.message)?error.message:'unexpected',stage=phases.has(error?.stage)?error.stage:phases.has(phase)?phase:'catalog';return `${statuses[code]||'Smart Merge could not finish this step. Original captions retained.'} (${stage}: ${code})`}
+  // The current displayed track is the user's reference, irrespective of
+  // YouTube's manual/ASR labels. Only the exact existing receipt authorizes
+  // that default. MAIN independently validates exact current URL bindings
+  // before returning observed bytes; this coarse receipt never licenses reuse.
+  function verifiedOriginalTrack(c,original){
+    if(!c||!original||c.associationBlocked||c.audioVerified!==true||original.audioProof?.audioKey!==c.audioKey||typeof original.rawText!=='string')return null;
+    let identity='';try{const key=JSON.parse(original.sourceKey);if(Array.isArray(key)&&typeof key[0]==='string')identity=key[0]}catch{}
+    if(!identity)return null;
+    const matching=c.tracks.filter(t=>t.sourceIdentity===identity);
+    return matching.length===1&&matching[0].key===original.audioProof.trackKey?matching[0]:null;
+  }
+  function defaultTracks(c,original){
+    const {tracks}=c,first=verifiedOriginalTrack(c,original)||tracks.find(t=>!t.auto)||tracks[0];
+    const second=tracks.find(t=>t.key!==first?.key&&t.auto!==first?.auto)||tracks.find(t=>t.key!==first?.key);
+    return {first,second};
+  }
   function create({getState,install,restore,seek}){
     let mode,box,row,primary,support,title,glossary,reviewAll,contextInfo,note,change,reviewButton,retry,review,reviewText,reviewChoices,reviewEdit,reviewStatus,reviewActions;
     let session=null,nativeToken=null,generation=0,consent=null,firstAudioKey=null,catalog=null,active=null,choice='';
@@ -45,7 +61,7 @@
     }
     window.addEventListener('message',e=>{
       const d=e.data;if(e.source!==window||e.origin!==location.origin||!d||d.session!==session||d.videoId!==consent?.id)return;
-      if(d.dualsub==='smart-merge-invalidated'){invalidate('Audio or player changed. Select Smart Merge again.');return}
+      if(d.dualsub==='smart-merge-invalidated'){invalidate('Subtitle, audio or player changed. Select Smart Merge again.');return}
       const p=pending.get(d.requestId);if(!p||p.session!==d.session||p.videoId!==d.videoId)return;
       if(d.dualsub==='smart-merge-native-progress'&&p.type==='smart-merge-fetch'){status('Reading via YouTube’s native caption selector. Original captions will be restored.');return}
       if(d.dualsub!==p.type+'-result')return;
@@ -54,7 +70,7 @@
     function select(label,values=[]){const wrap=el('label','sm-translation-option'),select=el('select');select.setAttribute('aria-label',label);wrap.append(el('span','',label),select);for(const [v,t] of values){const o=el('option','',t);o.value=v;select.append(o)}return {wrap,select}}
     const option=(select,value,label)=>{const o=el('option','',label);o.value=value;select.append(o)};
     function availableTracks(c){
-      const list=[];if(Array.isArray(c?.tracks)&&c.tracks.length<=100)for(const t of c.tracks){if(t&&typeof t.key==='string'&&t.key.length<=500&&typeof t.label==='string'&&t.label.length<=150&&t.lang===c.language&&!list.some(x=>x.key===t.key))list.push({key:t.key,label:t.label,auto:!!t.auto,lang:t.lang,sourceIdentity:typeof t.sourceIdentity==='string'&&t.sourceIdentity.length<=600?t.sourceIdentity:'',observed:t.observed===true})}return list;
+      const list=[];if(Array.isArray(c?.tracks)&&c.tracks.length<=100)for(const t of c.tracks){if(t&&typeof t.key==='string'&&t.key.length<=500&&typeof t.label==='string'&&t.label.length<=150&&t.lang===c.language&&!list.some(x=>x.key===t.key))list.push({key:t.key,label:t.label,auto:!!t.auto,lang:t.lang,sourceIdentity:typeof t.sourceIdentity==='string'&&t.sourceIdentity.length<=600?t.sourceIdentity:'',bindingRevision:typeof t.bindingRevision==='string'&&/^\d{1,15}$/.test(t.bindingRevision)?t.bindingRevision:'',observed:t.observed===true})}return list;
     }
     function populate(c,initial=false){
       const beforeA=primary.value,beforeB=support.value,tracks=c.tracks;
@@ -62,11 +78,11 @@
       for(const t of tracks){option(primary,t.key,t.label);option(support,t.key,t.label)}
       for(const [key,file] of uploads){option(primary,key,file.name);option(support,key,file.name)}
       option(support,'single','Single track — review all (AI)');
-      const first=tracks.find(t=>!t.auto)||tracks[0],second=tracks.find(t=>t.key!==first?.key&&t.auto)||tracks.find(t=>t.key!==first?.key);
+      const {first,second}=defaultTracks(c,consent);
       primary.value=initial?first?.key||'':Array.from(primary.options).some(o=>o.value===beforeA)?beforeA:first?.key||'';
       support.value=initial?second?.key||'':Array.from(support.options).some(o=>o.value===beforeB)?beforeB:'';
       if(initial)title.value=c.title||'';
-      contextInfo.textContent=(c.title?c.title+' · ':'')+(c.audioLanguage?'Detected audio: '+c.audioLanguage.toUpperCase():'Caption language: '+c.language.toUpperCase()+(c.audioVerified?' (single audio verified)':' (audio not verified)'));
+      contextInfo.textContent=(c.title?c.title+' · ':'')+(c.audioLanguage?'Detected audio: '+c.audioLanguage.toUpperCase():'Caption language: '+c.language.toUpperCase()+(c.audioVerified?' (single audio verified)':' (audio not verified)'));const current=verifiedOriginalTrack(c,consent);if(current)contextInfo.textContent+=' · Current Original: '+current.label;
     }
     function track(key){return uploads.get(key)||catalog?.tracks.find(t=>t.key===key)}
     function validation(){const a=track(primary.value),b=track(support.value),single=support.value==='single';
@@ -98,16 +114,12 @@
       try{
       if(t.rows)return t;
       if(t.key==='current'){if(consent.audioProof?.audioKey!==catalog.audioKey||consent.audioProof?.trackKey!=='current')throw fault('unavailable',role);const rows=M.clean(consent.raw),hash=await M.digest(JSON.stringify(rows));return {...t,rows,hash}}
-      // The player's already-received caption response may contain a proof-of-
-      // origin token unavailable on the advertised URL. Reuse it only when the
-      // hook's exact source identity uniquely matches the selected catalog item.
-      let observed='';try{const key=JSON.parse(consent.sourceKey);if(Array.isArray(key)&&typeof key[0]==='string')observed=key[0]}catch{}
-      if(consent.audioProof?.audioKey===catalog.audioKey&&consent.audioProof?.trackKey===t.key&&observed&&t.sourceIdentity===observed&&catalog.tracks.filter(x=>x.sourceIdentity===observed).length===1&&typeof consent.rawText==='string'){
-        return {...t,rows:M.parseSite(consent.rawText,DualSub.parseCaptions),hash:await M.digest(consent.rawText)};
-      }
-      const d=await pageRequest('smart-merge-fetch',{key:t.key},27000);if(!valid(epoch))throw Error('cancelled');
+      // MAIN owns the observed-response cache and verifies the exact current
+      // advertised URL binding. A coarse source identity is not enough to
+      // reuse consent.rawText: an advertised track can change under one key.
+      const d=await pageRequest('smart-merge-fetch',{key:t.key,bindingRevision:t.bindingRevision},27000);if(!valid(epoch))throw Error('cancelled');
       if(!allowed(d))throw fault(d?.status||'track_unavailable',role);
-      if(d.key!==t.key||typeof d.text!=='string')throw fault('track_format',role);
+      if(d.key!==t.key||!t.bindingRevision||d.bindingRevision!==t.bindingRevision||typeof d.text!=='string')throw fault('track_format',role);
       if(d.text.length>8*1024*1024)throw fault('track_too_large',role);
       return {...t,rows:M.parseSite(d.text,DualSub.parseCaptions),hash:await M.digest(d.text)};
       }catch(error){throw fault(error?.message,role)}
@@ -122,7 +134,7 @@
       if(!catalog.audioKey.startsWith('current:')){
         const live=await pageRequest('smart-merge-catalog',{fallback:consent.lang},2500);
         if(!valid(epoch))throw Error('cancelled');
-        if(!allowed(live)||live.audioKey!==catalog.audioKey||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||t.key==='current'&&!live.associationBlocked&&!live.tracks?.length||live.tracks?.some(x=>x.key===t.key))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
+        if(!allowed(live)||live.audioKey!==catalog.audioKey||catalog.audioVerified&&live.audioVerified!==true||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||t.key==='current'&&!live.associationBlocked&&!live.tracks?.length||live.tracks?.some(x=>x.key===t.key&&x.sourceIdentity===t.sourceIdentity&&t.bindingRevision&&x.bindingRevision===t.bindingRevision))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
       }
     }
     async function run(epoch,initial,cacheAtStart){
@@ -130,7 +142,9 @@
       const error=validation();if(error){box.hidden=false;status(error,true);return}
       if(initial)box.hidden=true;change.hidden=false;
       const single=support.value==='single',a=track(primary.value),b=single?null:track(support.value),reviewEverything=single||reviewAll.checked;
-      const context=('Video title: '+title.value.trim().slice(0,250)+'\nUser glossary: '+glossary.value.trim().slice(0,650)).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu,'');
+      const contextText=(value,max)=>value.trim().slice(0,max).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu,''),glossaryText=contextText(glossary.value,650),titleText=contextText(title.value,250);
+      const legacyContext='Video title: '+titleText+'\nUser glossary: '+glossaryText;
+      const context=legacyContext+(catalog.audioVerified&&catalog.audioLanguage?'\nVerified audio language: '+catalog.audioLanguage:'');
       phase='primary';status('Reading selected subtitle tracks. Original captions remain active.');
       const left=await fetchTrack(a,epoch,'primary');if(!valid(epoch))throw Error('cancelled');phase='support';const right=b?await fetchTrack(b,epoch,'support'):null;
       if(!valid(epoch))throw Error('cancelled');if(right&&(left.hash===right.hash||left.rows.length===right.rows.length&&left.rows.every((r,i)=>r.start===right.rows[i].start&&r.end===right.rows[i].end&&r.text===right.rows[i].text))){box.hidden=false;status('Both selected tracks have identical content. Choose another or single-track review.',true);return}
@@ -138,19 +152,27 @@
       await checkLive(epoch,left,right);
       phase='bridge';nativeToken=nonce();const fingerprintResponse=await message('smart_merge_context');if(!valid(epoch))throw Error('cancelled');
       if(!allowed(fingerprintResponse)||typeof fingerprintResponse.fingerprint!=='string'||!/^[0-9a-f]{32}$/.test(fingerprintResponse.fingerprint))throw Error(fingerprintResponse?.status==='ok'?'invalid_response':fingerprintResponse?.status||'invalid_response');
-      const fingerprint=fingerprintResponse.fingerprint,key=await M.digest(JSON.stringify([M.version,consent.id,catalog.audioKey,catalog.language,left.key,left.hash,right?.key,right?.hash,context,reviewEverything,fingerprint]));
+      const fingerprint=fingerprintResponse.fingerprint,verifiedPair=!!right&&catalog.audioVerified&&!catalog.associationBlocked&&[left,right].every(t=>t.key!=='current'&&!uploads.has(t.key)),sourceFields=[consent.id,catalog.audioKey,catalog.language,left.key,left.hash,right?.key,right?.hash],key=await M.digest(JSON.stringify([M.version,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]));
       if(!valid(epoch))throw Error('cancelled');
       await checkLive(epoch,left,right);
       const label=left.label+(right?' + '+right.label:'');
-      phase='cache';const stored=await cacheMessage('smart_merge_cache_get',{key,fingerprint,lang:catalog.language});
+      phase='cache';let lookupKey=key,stored=await cacheMessage('smart_merge_cache_get',{key,fingerprint,lang:catalog.language});
       if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);
+      let cached=cacheAtStart===cacheGeneration?cache.get(key):null;if(cached&&Date.now()-cached.created>C.ttl){cache.delete(key);cached=null}
+      // Earlier policies never recorded the native support decision explicitly.
+      // A valid older result can still be watched, without rewriting it or
+      // spending again. The new policy/prompt gets its own key on a fresh run.
+      if(!cached&&!allowed(stored)&&cacheAtStart===cacheGeneration&&M.legacyVersion){
+        const legacyKey=await M.digest(JSON.stringify([M.legacyVersion,...sourceFields,legacyContext,reviewEverything,fingerprint]));if(!valid(epoch))throw Error('cancelled');
+        const legacy=await cacheMessage('smart_merge_cache_get',{key:legacyKey,fingerprint,lang:catalog.language});if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);
+        const memory=cache.get(legacyKey);if(memory&&Date.now()-memory.created>C.ttl)cache.delete(legacyKey);
+        if(cacheAtStart===cacheGeneration&&(allowed(legacy)||cache.has(legacyKey))){lookupKey=legacyKey;stored=legacy;cached=cache.get(legacyKey)||null}
+      }
       const cacheToken=cacheAtStart===cacheGeneration&&C.token(stored?.clearToken)?stored.clearToken:null;
-      let cached=cacheAtStart===cacheGeneration?cache.get(key):null;
-      if(cached&&Date.now()-cached.created>C.ttl){cache.delete(key);cached=null}
-      if(cached){cached.cacheToken=cacheToken;cached.label=label;remember(cached);endNative();activate(cached,true);if(cacheToken&&stored.status==='miss')persist(cached);return}
-      if(cacheToken&&allowed(stored)&&stored.entry?.key===key&&stored.entry.fingerprint===fingerprint&&stored.entry.result?.lang===catalog.language&&Number.isFinite(stored.entry.created)&&Date.now()-stored.entry.created<=C.ttl){
-        cached=C.decode(stored.entry.result,{key,fingerprint,created:stored.entry.created,label,cacheToken,storageStatus:'saved locally'});
-        if(cached){remember(cached);endNative();activate(cached,true);return}
+      if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.cacheToken=cacheToken;cached.label=label;cached.legacy=lookupKey!==key;remember(cached);endNative();activate(cached,true);if(cacheToken&&stored.status==='miss')persist(cached);return}
+      if(cacheToken&&allowed(stored)&&stored.entry?.key===lookupKey&&stored.entry.fingerprint===fingerprint&&stored.entry.result?.lang===catalog.language&&Number.isFinite(stored.entry.created)&&Date.now()-stored.entry.created<=C.ttl){
+        cached=C.decode(stored.entry.result,{key:lookupKey,fingerprint,created:stored.entry.created,label,cacheToken,storageStatus:'saved locally',legacy:lookupKey!==key});
+        if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);remember(cached);endNative();activate(cached,true);return}
       }
       phase='alignment';
       // A retry can reuse successfully validated decisions in this tab, but
@@ -158,28 +180,28 @@
       // one bounded checkpoint, never an incomplete persistent result.
       let result,batches,completed=0;
       if(cacheAtStart===cacheGeneration&&checkpoint?.generation===cacheAtStart&&checkpoint.key===key){({result,batches,completed}=checkpoint)}else{
-        checkpoint=null;result=M.plan(left.rows,right?.rows);batches=M.batches(result.rows,reviewEverything,context.length);
-        const chars=result.rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length,0);
+        checkpoint=null;result=M.plan(left.rows,right?.rows,{verified:verifiedPair,language:catalog.language,glossary:glossaryText});batches=M.batches(result.rows,reviewEverything,context.length);
+        const chars=result.rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length+(r.evidence?.before.length||0)+(r.evidence?.after.length||0),0);
         if(cacheAtStart===cacheGeneration&&chars<=2*1024*1024)checkpoint={key,generation:cacheAtStart,result,batches,completed:0};
       }
       // A paid batch is serialized. Cap a single explicit mode activation at
       // 64 batches; preserve every remaining source cue rather than charging
       // unexpectedly for an unusually large episode or transcript.
-      const maxBatches=64;
+      const maxBatches=64,evidenceById=new Map(result.rows.filter(r=>r.evidence).map(r=>[r.id,r]));
       phase='AI review';for(let i=completed;i<Math.min(batches.length,maxBatches);i++){
         if(!valid(epoch))throw Error('cancelled');
         await checkLive(epoch,left,right);
         status(`AI-assisted merge ${i+1}/${Math.min(batches.length,maxBatches)}. Original captions remain active.`);
-        const request=message('smart_merge',{fingerprint,language:catalog.language,context,items:batches[i]});nativeBusy=request;
+        const evidenceContext=M.batchContext(context,evidenceById,batches[i]);const request=message('smart_merge',{fingerprint,language:catalog.language,context:evidenceContext.context,items:batches[i]});nativeBusy=request;
         let response;try{response=await request}finally{if(nativeBusy===request)nativeBusy=null}
         if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);
-        if(!allowed(response)||response.fingerprint!==fingerprint||!M.apply(result.rows,response.items,batches[i]))throw Error(response?.status==='ok'?'invalid_response':response?.status||'invalid_response');
+        if(!allowed(response)||response.fingerprint!==fingerprint||!M.apply(result.rows,response.items,batches[i],evidenceContext.corroborated))throw Error(response?.status==='ok'?'invalid_response':response?.status||'invalid_response');
         if(cacheAtStart===cacheGeneration&&checkpoint?.generation===cacheAtStart&&checkpoint.key===key)checkpoint.completed=i+1;
       }
-      if(!valid(epoch))throw Error('cancelled');checkpoint=null;endNative();const keep=cacheAtStart===cacheGeneration,saved={key,fingerprint,created:Date.now(),cacheToken:keep?cacheToken:null,rows:result.rows,lang:catalog.language,label,limited:batches.length>maxBatches,lowConfidence:!!right&&!result.align.confident,storageStatus:keep?(cacheToken?'':'session cache only'):'cache cleared'};
+      if(!valid(epoch))throw Error('cancelled');checkpoint=null;endNative();for(const r of result.rows)delete r.evidence;const keep=cacheAtStart===cacheGeneration,saved={key,fingerprint,created:Date.now(),cacheToken:keep?cacheToken:null,rows:result.rows,lang:catalog.language,label,limited:batches.length>maxBatches,lowConfidence:!!right&&!result.align.confident,storageStatus:keep?(cacheToken?'':'session cache only'):'cache cleared'};
       phase='display';remember(saved,keep);activate(saved,false);if(keep)persist(saved);
     }
-    function showActive(saved,cached){status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.lowConfidence?' · timing uncertain, only locally verified gaps filled':'')+(saved.limited?' · AI review cap reached, remaining originals retained':'')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:'')+' · Switch to Original anytime.')}
+    function showActive(saved,cached){status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.lowConfidence?' · timing uncertain, only locally verified gaps filled':'')+(saved.limited?' · AI review cap reached, remaining originals retained':'')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:'')+(saved.legacy?' · earlier conservative result':'')+' · Switch to Original anytime.')}
     function activate(saved,cached){active=saved;saved.cachedReuse=cached;install(M.materialize(saved.rows),saved.lang,saved.key);box.hidden=true;row.hidden=false;change.hidden=false;retry.hidden=true;showActive(saved,cached);updateReview()}
     function updateReview(){if(!active)return;reviewButton.hidden=!active.rows.some(r=>r.review);if(!review.hidden)drawReview()}
     function drawReview(){
@@ -205,7 +227,7 @@
         const start=intent;intent=null;if(!start||start!==consent||!catalog)return;const file=input.files?.[0];if(!file)return;
         try{if(file.size>8*1024*1024)throw Error('file_too_large');const body=await file.text(),rows=M.parseUpload(body,file.name),hash=await M.digest(body);if(start!==consent)return;const key='upload:'+which;uploads.set(key,{key,name:file.name.slice(0,120),label:file.name.slice(0,120),lang:catalog.language,rows,hash});populate(catalog);(which==='primary'?primary:support).value=key;schedule()}catch{status('Could not read the SRT/VTT file. Check its format and timestamps.',true)}finally{input.value=''}
       });return [button,input]};fields.append(p.wrap,...upload('primary'),s.wrap,...upload('support'));
-      const details=el('details','sm-merge-context'),summary=el('summary','','Context & review options');contextInfo=el('p','sm-merge-context-info');title=el('input');title.type='text';title.maxLength=250;title.setAttribute('aria-label','Video title');glossary=el('textarea');glossary.maxLength=650;glossary.rows=2;glossary.setAttribute('aria-label','Video glossary');glossary.placeholder='Optional names / glossary for this video';reviewAll=el('input');reviewAll.type='checkbox';const allLabel=el('label','sm-merge-review-all');allLabel.append(reviewAll,el('span','','Review all captions for typos (more AI requests)'));const clear=el('button','','Clear cached smart subtitles'),cacheNote=el('small','sm-merge-cache-note');clear.type='button';
+      const details=el('details','sm-merge-context'),summary=el('summary','','Context & review options');contextInfo=el('p','sm-merge-context-info');title=el('input');title.type='text';title.maxLength=250;title.setAttribute('aria-label','Video title');glossary=el('textarea');glossary.maxLength=650;glossary.rows=2;glossary.setAttribute('aria-label','Video glossary');glossary.placeholder='Optional names / glossary; verified alias: Rob Hol => Rob Hall';reviewAll=el('input');reviewAll.type='checkbox';const allLabel=el('label','sm-merge-review-all');allLabel.append(reviewAll,el('span','','Review all captions for typos (more AI requests)'));const clear=el('button','','Clear cached smart subtitles'),cacheNote=el('small','sm-merge-cache-note');clear.type='button';
       clear.addEventListener('click',async e=>{if(!e.isTrusted)return;forgetCache();clear.disabled=true;const answer=await cacheMessage('smart_merge_cache_clear');clear.disabled=false;cacheNote.textContent=allowed(answer)?'Saved Smart Merge captions cleared. Current playback is unchanged.':'Session cache cleared; saved cache could not be cleared. Retry.';if(active)showActive(active,active.cachedReuse)});
       const grid=el('div','sm-merge-context-grid'),titleLabel=el('label','sm-merge-input','Video title'),glossaryLabel=el('label','sm-merge-input','Optional glossary');titleLabel.append(title);glossaryLabel.append(glossary);grid.append(titleLabel,glossaryLabel);const cacheRow=el('div','sm-merge-cache-row');cacheRow.append(el('small','','Saved locally for up to 30 days. Changing video, sources or AI settings invalidates reuse.'),clear);details.append(summary,contextInfo,grid,allLabel,cacheRow,cacheNote);
       details.append(reviewButton);box.append(fields,details,el('small','sm-merge-disclosure','Uses your configured AI Tools provider. Sends subtitle text and context only; original captions remain active.'));
@@ -218,5 +240,5 @@
     }
     return {build,invalidate};
   }
-  globalThis.SubtitleMineSmartMergeUI={create,errorMessage};
+  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks};
 })();

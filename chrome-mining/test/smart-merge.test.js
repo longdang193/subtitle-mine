@@ -133,7 +133,7 @@ test('anonymous sole caption group verifies association with opaque stable audio
 
 test('late older observed response cannot replace newer cached native caption',async()=>{
  const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'},url=new URL(origin+'/api/timedtext?v=fixture&lang=de');const raw=[{vssId:'.de',languageCode:'de',baseUrl:url.href}];let listener;const messages=[],player={matches:()=>false,getAudioTrack:()=>({id:'de.1',languageCode:'de'}),getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw}}})},window={fetch(){assert.fail('observed cache should avoid network')},postMessage(d){messages.push(d)},addEventListener(_,fn){listener=fn}};vm.runInNewContext(source,{URL,window,location,AbortController,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});const proof=window.SubtitleMineCaptionProvenance(url);assert.ok(proof);window.SubtitleMineObserveCaption(url,'new validated caption',proof,2);window.SubtitleMineObserveCaption(url,'late older validated caption',proof,1);
- function send(dualsub,extra={}){listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}})}send('smart-merge-catalog');send('smart-merge-fetch',{key:proof.trackKey});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).text,'new validated caption');
+ function send(dualsub,extra={}){listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}})}send('smart-merge-catalog');send('smart-merge-fetch',{key:proof.trackKey,bindingRevision:messages.at(-1).tracks[0].bindingRevision});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).text,'new validated caption');
 });
 
 test('1802 primary cues with 629 ambiguous alignments and 450 equivalent split cues are automatic-first',()=>{
@@ -187,4 +187,129 @@ test('split-equivalence preserves meaningful punctuation and case, skipping only
  const explicit=M.batches(exact.rows,true)[0];
  assert.ok(M.apply(exact.rows,[{id:0,decision:'support',text:explicit[0].support}],explicit));
  assert.equal(exact.rows[0].review,undefined);assert.equal(exact.rows[0].text,'Café heute.');
+});
+
+test('current verified original has primary precedence even if marked auto-generated; ambiguity falls back to fresh manual',()=>{
+ require('../data/smart-merge-cache.js');require('../data/smart-merge-ui.js');const U=SubtitleMineSmartMergeUI;
+ const manual={key:'manual',sourceIdentity:'manual identity',auto:false},asr={key:'asr',sourceIdentity:'asr identity',auto:true},c={audioVerified:true,audioKey:'verified audio',tracks:[manual,asr]};
+ const original={audioProof:{audioKey:'verified audio',trackKey:'asr'},sourceKey:JSON.stringify(['asr identity','de']),rawText:'observed source'};
+ assert.equal(U.verifiedOriginalTrack(c,original),asr);assert.deepEqual(U.defaultTracks(c,original),{first:asr,second:manual});
+ for(const stale of [{...original,audioProof:{...original.audioProof,audioKey:'old audio'}},{...original,audioProof:{...original.audioProof,trackKey:'manual'}},{...original,sourceKey:'unknown'},{...original,rawText:null}]){assert.equal(U.verifiedOriginalTrack(c,stale),null);assert.deepEqual(U.defaultTracks(c,stale),{first:manual,second:asr})}
+ assert.equal(U.verifiedOriginalTrack({...c,associationBlocked:true},original),null);assert.equal(U.verifiedOriginalTrack({...c,audioVerified:false},original),null);assert.equal(U.verifiedOriginalTrack({...c,tracks:[manual,asr,{...asr,key:'other'}]},original),null);
+ const manualOriginal={...original,sourceKey:JSON.stringify(['manual identity']),audioProof:{audioKey:'verified audio',trackKey:'manual'}};assert.deepEqual(U.defaultTracks(c,manualOriginal),{first:manual,second:asr});
+});
+
+test('current correct dialogue survives an adjacent conflicting supporting variant even with strong local anchors',()=>{
+ const a=[row(1250,1251,'A matching sentence.'),row(1255,1256,'Another identical anchor.'),row(1260,1262,'Ah, Nudeln, mein Lieblingsessen.'),row(1266,1267,'A third matching sentence.'),row(1270,1271,'A fourth matching sentence.')];
+ const bad=row(1262.1,1263.1,'Mein Lieblingsmesser.'),good=row(1263,1264,'This is a distinct isolated missing line.');
+ const p=M.plan(a,[a[0],a[1],bad,a[3],a[4]]);assert.equal(p.align.confident,true);assert.deepEqual(M.materialize(p.rows),a);assert.equal(M.batches(p.rows).length,0);
+ const q=M.plan(a,[a[0],a[1],good,a[3],a[4]]);assert.equal(q.rows.filter(r=>r.reason==='gap').length,1);assert.equal(q.rows.find(r=>r.reason==='gap').text,good.text);
+ const legacy=[...p.rows,{id:a.length+2,start:bad.start,end:bad.end,text:bad.text,primary:bad},{id:a.length+3,start:good.start,end:good.end,text:good.text,primary:good}].sort((a,b)=>a.start-b.start);assert.deepEqual(M.pruneCachedGaps(legacy,a).map(r=>r.text),[a[0].text,a[1].text,a[2].text,good.text,a[3].text,a[4].text]);
+ legacy.find(r=>r.text===bad.text).review={resolved:true};assert.equal(M.pruneCachedGaps(legacy,a).length,legacy.length);
+});
+
+test('corroborated exact anchors break a continuous overlap chain without suppressing a real discrepancy',()=>{
+ const a=Array.from({length:72},(_,i)=>row(i,i+1,`Synthetic label ${i}.`));
+ const b=a.map((r,i)=>row(i+.2,i+1.2,i===30?'Different label 30.':r.text));
+ const p=M.plan(a,b);assert.equal(p.align.confident,true);
+ assert.deepEqual(M.materialize(p.rows),a);assert.deepEqual(M.batches(p.rows).flat().map(x=>[x.id,x.support]),[[30,'Different label 30.']]);
+ const batch=M.batches(p.rows)[0];assert.ok(M.apply(p.rows,[{id:30,decision:'support',text:batch[0].support}],batch));assert.deepEqual(M.materialize(p.rows),a);
+});
+test('many-to-many regrouping exposes safe punctuation only, with each source token attributable to its primary span',()=>{
+ const a=[row(1,2,'Wir bleiben'),row(2,3,'hier und gehen.'),row(3,4,'Weiter ins Tal')];
+ const b=[row(1,2.6,'Wir bleiben hier'),row(2.6,4,'und gehen. Weiter ins Tal.')];
+ const p=M.plan(a,b),batch=M.batches(p.rows)[0];assert.deepEqual(batch,[{id:2,primary:'Weiter ins Tal',support:'Weiter ins Tal.'}]);
+ assert.ok(M.apply(p.rows,[{id:2,decision:'support',text:'Weiter ins Tal.'}],batch));assert.deepEqual(M.materialize(p.rows),[a[0],a[1],row(3,4,'Weiter ins Tal.')]);
+ // This segmentation leaves the first two primary tokens with no time overlap
+ // with their supposed supporting source. Decline even perfect aggregate text.
+ // Equal counts with a changed lexical term are also not sufficient.
+ const changes=[row(1,2.6,'Wir bleiben hier'),row(2.6,4,'und gehen. Weiter ins Talweg.')];
+ assert.deepEqual(M.batches(M.plan(a,changes).rows),[]);
+ assert.deepEqual(M.materialize(M.plan(a,changes).rows),a);
+ const sourceEarly=[row(1,2.6,'Wir bleiben hier und gehen. Weiter ins'),row(2.6,4,'Tal.')];
+ assert.deepEqual(M.batches(M.plan(a,sourceEarly).rows),[]);
+});
+test('overlapping identical support-only gaps are not inserted twice; adjacent distinct gaps survive',()=>{
+ const a=[row(1,2,'First distinct anchor.'),row(5,6,'Second distinct anchor.'),row(10,11,'Third distinct anchor.'),row(15,16,'Fourth distinct anchor.')];
+ const b=[...a.slice(0,2),row(7,7.8,'Missing phrase.'),row(7.5,8.0,'Missing phrase.'),row(8,8.5,'Another statement.'),...a.slice(2)];
+ const p=M.plan(a,b);assert.deepEqual(p.rows.filter(r=>r.reason==='gap').map(r=>[r.start,r.end,r.text]),[[7,7.8,'Missing phrase.'],[8,8.5,'Another statement.']]);
+ const cached=[...p.rows,{id:a.length+3,start:7.5,end:8.0,text:'Missing phrase.'}].sort((a,b)=>a.start-b.start);assert.deepEqual(M.pruneCachedGaps(cached,a),p.rows);
+});
+
+function contextualNameFixture({primary='Wir treffen Herrn Rob Hol am Seil.',support='Wir treffen Herrn Rob Hall am Seil.',before='Ich glaube, wir treffen Herrn Rob Hall am Seil.',after='Wie gesagt, wir treffen Herrn Rob Hall am Seil.',extra='Wir bleiben dort.',language='de',verified=true,glossary='',beforeSupport=before,afterSupport=after,beforeTime=5,afterTime=11,targetTime=8,supportTime=targetTime}={}){
+ const p=[row(1,2,'Er wartet hier.'),row(beforeTime,beforeTime+1,before),row(targetTime,targetTime+1,primary),row(afterTime,afterTime+1,after),row(15,16,extra)].sort((a,b)=>a.start-b.start);
+ const s=p.map(r=>r.text===primary?row(supportTime,supportTime+1,support):r.text===before?{...r,text:beforeSupport}:r.text===after?{...r,text:afterSupport}:r).sort((a,b)=>a.start-b.start);
+ const result=M.plan(p,s,{verified,language,glossary}),target=result.rows.find(r=>r.primary?.text===primary),batch=M.batches(result.rows).flat().filter(x=>x.id===target.id);return {p,s,result,target,batch};
+}
+function decideContextual(f,decision='support',base='Video title: Fictional'){
+ const context=M.batchContext(base,f.result.rows,f.batch);if(f.batch.length)assert.ok(M.apply(f.result.rows,f.batch.map(x=>({id:x.id,decision,text:decision==='review'||decision==='primary'?x.primary:x.support})),f.batch,context.corroborated));return context;
+}
+test('exact AI support becomes rendered wording only with a corroborated localized name in two independently agreed adjacent utterances',()=>{
+ for(const opts of [{},{primary:'Wir treffen Rob Hol am Seil.',support:'Wir treffen Rob Hall am Seil.',before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wie gesagt, wir treffen Rob Hall am Seil.',glossary:'Alias: Rob Hol => Rob Hall'},{language:'en',primary:'We meet Mr. Scott Fisher at the shelter.',support:'We meet Mr. Scott Fischer at the shelter.',before:'As agreed, we meet Mr. Scott Fischer at the shelter.',after:'Remember, we meet Mr. Scott Fischer at the shelter.'}]){
+  const f=contextualNameFixture(opts),original=f.target.primary.text,ctx=decideContextual(f);assert.ok(f.target.evidence);assert.equal(ctx.corroborated.size,1);assert.match(ctx.context,/Agreed nearby item/);assert.notEqual(f.target.text,original);assert.equal(f.target.text,f.target.support);assert.equal(f.target.review,undefined);const rendered=M.materialize(f.result.rows).find(r=>r.start===f.target.start);assert.equal(rendered.text,f.target.support);assert.equal(rendered.end,f.target.end);
+ }
+});
+test('contextual gate rejects generic repetition, unrelated name and old-form contradiction, mismatch, missing evidence, drift and overlap',()=>{
+ const cases=[
+  {primary:'Wir wollen leben.',support:'Wir wollen kleben.',before:'Ich glaube, wir wollen kleben.',after:'Wie gesagt, wir wollen kleben.'},
+  {primary:'Wir treffen Herrn Hans Leben am Seil.',support:'Wir treffen Herrn Hans Kleben am Seil.',before:'Ich glaube, wir treffen Herrn Hans Kleben am Seil.',after:'Wie gesagt, wir treffen Herrn Hans Kleben am Seil.'},
+  {before:'Ich kenne Rob Hall aus dem Film.',after:'Rob Hall wartet dort.'},
+  {before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wir treffen Scott Hall am Seil.'},
+  {extra:'Wir kennen auch Rob Hol.'},{extra:'Wir kennen auch rob hol.'},{extra:'Rob hol ist eine andere Person als Rob Hall.'},{extra:'Herr hol ist auch dabei.'},
+  {primary:'Wir treffen Rob Hol am Seil.',support:'Wir treffen Rob Hall am Seil.',before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wie gesagt, wir treffen Rob Hall am Seil.',glossary:'Rob Hall'},
+  {primary:'Wir treffen Rob Hol am Seil.',support:'Wir treffen Rob Hall am Seil.',before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wie gesagt, wir treffen Rob Hall am Seil.',glossary:'Alias: Rob Hol => Rob Hall\nAlias: Rob Hol => Rob Hill'},
+  {primary:'Wir besuchen Schloss Burg am Abend.',support:'Wir besuchen Schloss Berg am Abend.',before:'Ich glaube, wir besuchen Schloss Berg am Abend.',after:'Wie gesagt, wir besuchen Schloss Berg am Abend.'},
+  {beforeSupport:'Ich glaube, wir treffen Rob Hol am Seil.'},
+  {verified:false},{language:'fr'},{supportTime:8.4},{beforeTime:7.5},{afterTime:25},
+  {primary:'Wir Treffen Rob Hol Am Seil.',support:'Wir Treffen Rob Hall Am Seil.',before:'Ich glaube, wir Treffen Rob Hall Am Seil.',after:'Wie gesagt, wir Treffen Rob Hall Am Seil.'},
+  {primary:'Wir treffen Herrn Rob Jones am Seil.',support:'Wir treffen Herrn Rob Hall am Seil.'},
+ ];
+ for(const opts of cases){const f=contextualNameFixture(opts),ctx=decideContextual(f);assert.equal(ctx.corroborated.size,0,JSON.stringify(opts));assert.equal(f.target.text,f.target.primary.text,JSON.stringify(opts));}
+});
+test('spoken and written DE/EN facts, negation, signs, units and ordinary word joins stay original even with repeated support evidence',()=>{
+ const facts=['minus fünf','zwei','drei','fünfundzwanzig','fünfunddreißig','fünf Kilogramm','fünf Gramm','fünf Prozent','fünf Euro','erste','zweite','-5 Grad','keineswegs','mitnichten','unmöglich'];
+ for(const fact of facts){const tail=` am Seil ${fact}.`,f=contextualNameFixture({primary:'Wir treffen Herrn Rob Hol'+tail,support:'Wir treffen Herrn Rob Hall'+tail,before:'Ich glaube, wir treffen Herrn Rob Hall'+tail,after:'Wie gesagt, wir treffen Herrn Rob Hall'+tail});assert.equal(decideContextual(f).corroborated.size,0,fact);assert.equal(f.target.text,f.target.primary.text)}
+ for(const fact of ['five','four','five kilograms','minus five','first','cannot','hardly','unlikely',"won't"]){const tail=` at the shelter ${fact}.`,f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,0,fact);assert.equal(f.target.text,f.target.primary.text)}
+ const edits=[['minus fünf','fünf'],['zwei','drei'],['fünf Kilogramm','fünf Gramm'],['erste','zweite'],['keineswegs',''],['leben','kleben'],['wieder sehen','wiedersehen']];for(const [a,b] of edits){const f=contextualNameFixture({primary:`Wir sprechen über ${a}.`,support:`Wir sprechen über ${b}.`,before:`Ich glaube, wir sprechen über ${b}.`,after:`Wie gesagt, wir sprechen über ${b}.`});decideContextual(f);assert.equal(f.target.text,f.target.primary.text)}
+});
+test('context evidence is bounded and cannot authorize review, corrected, primary or stale/no-context responses',()=>{
+ for(const decision of ['review','corrected','primary']){const f=contextualNameFixture();const ctx=decideContextual(f,decision);assert.equal(ctx.corroborated.size,1);assert.equal(f.target.text,f.target.primary.text);}
+ const f=contextualNameFixture(),ctx=decideContextual(f,'support','x'.repeat(990));assert.equal(ctx.corroborated.size,0);assert.equal(ctx.context.length,990);assert.equal(f.target.text,f.target.primary.text);
+ const g=contextualNameFixture(),request=M.batchContext('Video title: Fictional',g.result.rows,g.batch);assert.ok(M.validNative({type:'smart_merge',fingerprint:'a'.repeat(32),language:'de',context:request.context,items:g.batch}));assert.ok(M.apply(g.result.rows,g.batch.map(x=>({id:x.id,decision:'support',text:x.support})),g.batch));assert.equal(g.target.text,g.target.primary.text);
+});
+
+test('duplicate old-name and surname-only contradictions veto automatic correction even without unique agreement anchors',()=>{
+ const p=[row(0,1,'Er wartet hier.'),row(2,3,'Herr hol ist auch dabei.'),row(5,6,'Ich glaube, wir treffen Herrn Rob Hall am Seil.'),row(8,9,'Wir treffen Herrn Rob Hol am Seil.'),row(11,12,'Wie gesagt, wir treffen Herrn Rob Hall am Seil.'),row(13,14,'Herr hol ist auch dabei.'),row(16,17,'Wir bleiben dort.')];
+ const s=p.map((r,i)=>i===3?{...r,text:'Wir treffen Herrn Rob Hall am Seil.'}:r);const result=M.plan(p,s,{verified:true,language:'de'}),target=result.rows.find(r=>r.id===3),batch=M.batches(result.rows).flat().filter(x=>x.id===3);assert.equal(target.evidence,undefined);const ctx=M.batchContext('',result.rows,batch);assert.equal(ctx.corroborated.size,0);assert.ok(M.apply(result.rows,batch.map(x=>({id:x.id,decision:'support',text:x.support})),batch,ctx.corroborated));assert.equal(target.text,p[3].text);
+});
+
+
+test('same-key advertised revision receipt changes, never exports token and rejects stale fetched binding',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'};
+ let listener,revision='A',signature='private-token-one',messages=[];
+ const player={matches:()=>false,getAudioTrack:()=>({id:'de.1',languageCode:'de'}),getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:[{vssId:'.de',languageCode:'de',baseUrl:origin+'/api/timedtext?v=fixture&lang=de&revision='+revision+'&signature='+signature}]}}})};
+ const window={fetch(){assert.fail('observed cache should avoid network')},postMessage(d){messages.push(d)},addEventListener(_,fn){listener=fn}};
+ vm.runInNewContext(source,{URL,window,location,AbortController,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});
+ const send=(dualsub,extra={})=>listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}});
+ const catalog=()=>{send('smart-merge-catalog');return messages.at(-1).tracks[0]};
+ const a=catalog();assert.equal(a.bindingRevision,catalog().bindingRevision);assert.ok(!JSON.stringify(messages).includes(signature));
+ signature='private-token-two';const auth=catalog();assert.notEqual(auth.bindingRevision,a.bindingRevision);assert.equal(auth.sourceIdentity,a.sourceIdentity);
+ revision='B';const b=catalog();assert.notEqual(b.bindingRevision,auth.bindingRevision);assert.equal(b.key,a.key);assert.equal(b.sourceIdentity,a.sourceIdentity);
+ const url=new URL(player.getPlayerResponse().captions.playerCaptionsTracklistRenderer.captionTracks[0].baseUrl),proof=window.SubtitleMineCaptionProvenance(url);window.SubtitleMineObserveCaption(url,'validated caption B',proof,1);
+ send('smart-merge-fetch',{key:b.key,bindingRevision:b.bindingRevision});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).bindingRevision,b.bindingRevision);assert.equal(messages.at(-1).text,'validated caption B');
+ revision='A';send('smart-merge-catalog');assert.equal(messages.at(-1).dualsub,'smart-merge-invalidated');assert.ok(!JSON.stringify(messages).includes(signature));
+});
+
+test('entire bounded contradiction time window includes four-away, support-only and long overlap; dense windows abstain',()=>{
+ const reference=contextualNameFixture().p,targetText=reference[2].text;
+ const check=(extra,onlySupport=false)=>{const a=[...reference,...(onlySupport?extra.map(r=>({...r,text:'Unrelated line.'})):extra)].sort((x,y)=>x.start-y.start),b=[...reference.map(r=>r.text===targetText?{...r,text:'Wir treffen Herrn Rob Hall am Seil.'}:r),...extra].sort((x,y)=>x.start-y.start),result=M.plan(a,b,{verified:true,language:'de'}),target=result.rows.find(r=>r.primary?.text===targetText),batch=M.batches(result.rows).flat().filter(x=>x.id===target.id);assert.equal(target.evidence,undefined);assert.equal(M.batchContext('',result.rows,batch).corroborated.size,0)};
+ const dense=[row(11.6,11.7,'Ein weiterer Hinweis.'),row(12,12.1,'Ein anderer Hinweis.'),row(12.4,12.5,'Herr hol ist auch dabei.')];check(dense);check(dense,true);
+ const long=[row(0,0.5,'Herr hol ist auch dabei.'),row(0.55,0.6,'Hinweis A.'),row(0.65,0.7,'Hinweis B.'),row(0.75,0.8,'Hinweis C.')];check(long);
+ check(Array.from({length:140},(_,i)=>row(2.1+i*.019,2.1+i*.019+.012,'Dense '+i+'.')));
+});
+
+test('normalized negation and unit words veto contextual names; ordinary contractions are not units',()=>{
+ for(const word of ['unmo\u0308glich','ｎｉｃｈｔ','fünf m','Ein Liter']){const tail=' am Seil '+word+'.',f=contextualNameFixture({primary:'Wir treffen Herrn Rob Hol'+tail,support:'Wir treffen Herrn Rob Hall'+tail,before:'Ich glaube, wir treffen Herrn Rob Hall'+tail,after:'Wie gesagt, wir treffen Herrn Rob Hall'+tail});assert.equal(decideContextual(f).corroborated.size,0,word)}
+ for(const word of ["won't","won’t","five m","five cm"]){const tail=' at the shelter '+word+'.',f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,0,word)}
+ for(const word of ["I'm","I’m"]){const tail=' at the shelter and '+word+' ready.',f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,1,word)}
 });

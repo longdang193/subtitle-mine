@@ -7,6 +7,9 @@ root=Path(__file__).resolve().parents[2]
 review_only='--review-only' in sys.argv
 native_only='--native-only' in sys.argv
 review_load_only='--review-load-only' in sys.argv
+source_priority_only='--source-priority-only' in sys.argv
+catalog_only='--catalog-only' in sys.argv
+evidence_only='--evidence-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -33,15 +36,29 @@ def long_review_fixture(asr):
     for i in range(94):
       a.append((t,t+1000,'Wir sehen uns am Nordtor.'));b.append((t,t+1000,'Wir sehen uns am Osttor.'));t+=4000
     return b if asr else a
+def source_priority_fixture(asr):
+    # User-supplied two conflicting captions only; all surrounding timing and
+    # dialogue are invented. The shorter manual-labeled source has 688 cues;
+    # currently displayed auto-generated reference has 1206.
+    a=[(1000,2000,'A fictional anchor.'),(5000,6000,'Another fictional anchor.'),(10000,11000,'A third fictional anchor.'),(12000,13500,'Ah, Nudeln, mein Lieblingsessen.'),(16000,17000,'A fourth fictional anchor.'),(20000,21000,'A fifth fictional anchor.')]
+    a.extend((25000+i*2000,26000+i*2000,f'Fictional continuation {i}.') for i in range(1200))
+    if asr:return a
+    b=a[:688];b[3]=(13600,14500,'Mein Lieblingsmesser.');return b
+def evidence_fixture(asr,negative=False):
+    p=[(1000,2000,'Er wartet hier.'),(5000,6000,'Ich glaube, wir treffen Herrn Rob Hall am Seil.'),(8000,9000,'Wir treffen Herrn Rob Hol am Seil.'),(11000,12000,'Wie gesagt, wir treffen Herrn Rob Hall am Seil.'),(15000,16000,'Wir bleiben dort.')]
+    if negative:
+      p[1]=(5000,6000,'Ich glaube, wir wollen kleben.');p[2]=(8000,9000,'Wir wollen leben.');p[3]=(11000,12000,'Wie gesagt, wir wollen kleben.')
+    if asr:p[2]=(8000,9000,'Wir wollen kleben.' if negative else 'Wir treffen Herrn Rob Hall am Seil.')
+    return p
 def track(rows):return {'events':[{'tStartMs':s,'dDurationMs':e-s,'segs':[{'utf8':t}]} for s,e,t in rows]}
 with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(build_dir,ext)
-    bg=ext/'background.js';actual=bg.read_text(encoding='utf-8-sig').replace('chrome.runtime.sendNativeMessage','fixtureNative')
-    stub='''globalThis.nativeCalls=[];globalThis.fingerprint='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';globalThis.nativeDelay=350;globalThis.nativeFailure='';globalThis.nativeFailureAt=0;globalThis.singleCorrection=false;globalThis.nativePending=0;globalThis.maxNativePending=0;
+    bg=ext/'background.js';actual=bg.read_text(encoding='utf-8-sig').replace('chrome.runtime.sendNativeMessage','fixtureNative').replace('chrome.runtime.onMessage.addListener((message,sender,reply)=>{','chrome.runtime.onMessage.addListener((message,sender,reply)=>{if(message.payload?.type===\"smart_merge_cache_get\")cacheReads.push(message.payload.key);')
+    stub='''globalThis.nativeCalls=[];globalThis.cacheReads=[];globalThis.fingerprint='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';globalThis.nativeDelay=350;globalThis.nativeFailure='';globalThis.nativeFailureAt=0;globalThis.singleCorrection=false;globalThis.nativePending=0;globalThis.maxNativePending=0;
     function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailureAt&&nativeCalls.filter(x=>x.type==='smart_merge').length!==nativeFailureAt?'':nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'corrected',text:i.primary.replace('gelerent','gelernt')}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
     '''
     bg.write_text(stub+actual,encoding='utf-8');media=base/'fixture.mp4'
-    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];held_catalog=[];hold_catalog=False;version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
     with sync_playwright() as pw:
       ctx=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1280,'height':900})
       try:
@@ -72,6 +89,17 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               if asr and native_hold:held_native.append((r,rows));return
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
+            if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof'],['fixtureEvidenceRevision'],['fixtureEvidenceToken'],['fixtureEvidenceDense']):
+              rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
+              if params.get('v')==['fixtureEvidenceRevision'] and params.get('revision')==['B'] and params.get('kind')==['asr']:rows[2]=(8000,9000,'Wir treffen Herrn Rob Hol am Seil.')
+              if params.get('v')==['fixtureEvidenceDense']:
+                rows+= [(11600,11700,'Ein anderer Hinweis.'),(12000,12100,'Ein weiterer Hinweis.'),(12400,12500,'Herr hol ist auch dabei.')]
+                rows.sort()
+            if params.get('v')==['fixtureAuditRevision'] and params.get('revision')==['B']:
+              rows[-1]=(16000,17500,'New current original caption.')
+            if params.get('v')==['fixtureAuditDelayed'] and params.get('kind')==['asr'] and hold_catalog:
+              held_catalog.append((r,rows));return
             if params.get('v')==['fixture7']:
               stream=params.get('stream',['A'])[0];rows=[(1000,2000,'Original '+stream+' caption.' if params.get('kind')!=['asr'] else 'Supporting '+stream+' caption.')]
               if params.get('hold')==['1']:held_merge.append((r,rows));return
@@ -93,6 +121,82 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.04}',arg=t)
         def paid():return worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').length")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
+        def evidence_regressions():
+          page.goto('https://www.youtube.com/watch?v=fixtureEvidence');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidence&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();before=paid();readAt=worker.evaluate('cacheReads.length');mode.press('End');active();assert paid()==before+1 and 'Rob Hall ' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();payload=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1)");assert 'Agreed nearby item' in payload['context'] and 'Rob Hall' in payload['context'] and len(payload['context'])<=1000;assert sum(len(i['primary'])+len(i['support']) for i in payload['items'])+len(payload['context'])<=6000
+          keys=worker.evaluate('cacheReads.slice('+str(readAt)+')');assert len(keys)==2 and keys[0]!=keys[1]
+          for _ in range(60):
+            cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
+            if cached and any(e['key']==keys[0] for e in cached['entries']):break
+            page.wait_for_timeout(100)
+          else:raise AssertionError('Contextual result was not cached')
+          # Simulate previous policy cache, including explicit manual edit. A
+          # new prompt version must never silently reinterpret or rerun it.
+          worker.evaluate("""async keys=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.key===keys[0]);e.key=keys[1];const r=e.result.rows.find(x=>x.id===2);r.text='Wir treffen Herrn Rob Hol am Seil.';r.words=null;r.review={primary:{text:r.text,words:null},support:'Wir treffen Herrn Rob Hall am Seil.',proposal:'Wir treffen Herrn Rob Hall am Seil.',reason:'Earlier conservative result',resolved:false};const q=e.result.rows.find(x=>x.id===0);q.review={primary:{text:q.text,words:q.words},support:'',proposal:'',reason:'Previous explicit review',resolved:true};q.text='Wir warten gemeinsam.';q.words=null;await chrome.storage.local.set({[k]:bucket})}""",keys)
+          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidence&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);mode.press('End');active(True);assert paid()==before+1 and 'Rob Hol ' in line.inner_text() and 'earlier conservative result' in status.inner_text();seek(1.4);assert 'Wir warten gemeinsam.' in line.inner_text();mode.press('Home');assert 'Er wartet hier.' in line.inner_text();mode.press('End');active(True);assert paid()==before+1 and 'Wir warten gemeinsam.' in line.inner_text()
+          # Explicit local cache clear permits fresh policy application; no
+          # automatic spend just because the implementation was upgraded.
+          page.get_by_role('button',name='Change',exact=True).click();page.locator('.sm-merge-context summary').click();page.get_by_role('button',name='Clear cached smart subtitles').click();page.wait_for_function("document.querySelector('.sm-merge-cache-note').textContent.includes('cleared')");mode.press('Home');seek(8.4);mode.press('End');active();assert paid()==before+2 and 'Rob Hall ' in line.inner_text()
+          page.goto('https://www.youtube.com/watch?v=fixtureEvidenceNegative');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidenceNegative&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'leben.' in line.inner_text();mode.press('End');active();assert paid()==before+3 and 'leben.' in line.inner_text() and 'kleben' not in line.inner_text();assert 'Agreed nearby item' not in worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1).context");print('PASS contextual exact support renders corroborated fictional name, rejects ordinary false repeat, bounded neighbor context, prior conservative cache/manual edit retained without request; explicit clear enables new policy',flush=True)
+          # Verified single-audio proof may be lost without changing the coarse
+          # audio key (anonymous sole group becomes explicit, spoken language
+          # still unknown). Pending lexical decisions must not install then.
+          page.goto('https://www.youtube.com/watch?v=fixtureEvidenceProof');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("""()=>{window.proofLost=false;const original=p.getPlayerResponse;p.getAudioTrack=()=>({id:'opaque-audio-id'});p.getAvailableAudioTracks=()=>[];p.getPlayerResponse=()=>{const r=original(),list=r.captions.playerCaptionsTracklistRenderer;list.audioTracks=[proofLost?{audioTrackId:'opaque-audio-id',captionTrackIndices:[0,1]}:{captionTrackIndices:[0,1]}];return r};fetch('/api/timedtext?v=fixtureEvidenceProof&lang=de&fmt=json3')}""");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();worker.evaluate('nativeDelay=900');mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')")
+          for _ in range(50):
+            if paid()==count+1:break
+            page.wait_for_timeout(40)
+          else:raise AssertionError('Expected one in-flight fixture call')
+          page.evaluate('proofLost=true');page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);assert paid()==count+1 and 'Rob Hol ' in line.inner_text();worker.evaluate('nativeDelay=350');print('PASS verified-audio receipt loss with stable coarse audio identity rejects pending lexical result',flush=True)
+        def revision_evidence_regressions():
+          for suffix,param in [('Revision','revision'),('Token','signature')]:
+            vid='fixtureEvidence'+suffix
+            page.goto('https://www.youtube.com/watch?v='+vid);page.wait_for_selector('#subtitle-mine-bar')
+            page.evaluate("""([vid,param])=>{window.catalogVersion='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[1].baseUrl+='&'+param+'='+catalogVersion;return r};fetch('/api/timedtext?v='+vid+'&lang=de&fmt=json3')}""",[vid,param])
+            page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();worker.evaluate('nativeDelay=900');mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')")
+            for _ in range(50):
+              if paid()==count+1:break
+              page.wait_for_timeout(40)
+            assert paid()==count+1;page.evaluate("catalogVersion='B'")
+            page.wait_for_timeout(1200)
+            assert mode.input_value()=='original' and 'Rob Hol ' in line.inner_text(), (suffix,mode.input_value(),line.inner_text())
+            assert paid()==count+1
+            worker.evaluate('nativeDelay=350')
+            # No stale result or checkpoint from the cancelled revision. New
+            # explicit selection is required even for an opaque token change.
+            mode.press('End');page.wait_for_timeout(1200)
+            if suffix=='Token':
+              active();assert paid()==count+2 and 'Rob Hall ' in line.inner_text()
+              # An already finished result is reusable by byte hash across an
+              # explicit fresh retrieval after an opaque authentication change.
+              page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('saved locally')")
+              page.evaluate("catalogVersion='C'")
+              page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000)
+              assert 'Rob Hol ' in line.inner_text() and paid()==count+2
+              mode.press('End');active(True);assert paid()==count+2 and 'Rob Hall ' in line.inner_text()
+            else:assert paid()==count+1 and 'Rob Hol ' in line.inner_text()
+          page.goto('https://www.youtube.com/watch?v=fixtureEvidenceDense');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidenceDense&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();mode.press('End');active();assert paid()==count+1 and 'Rob Hol ' in line.inner_text();assert 'Agreed nearby item' not in worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1).context")
+          print('PASS same-key exact revision and opaque token change discard pending results; dense time-window contradiction retained',flush=True)
+        if '--review-evidence-only' in sys.argv:
+          revision_evidence_regressions();assert not errors,errors;raise SystemExit(0)
+        if evidence_only:
+          evidence_regressions();assert not errors,errors;raise SystemExit(0)
+        def source_priority_regressions():
+          page.goto('https://www.youtube.com/watch?v=fixture16');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.4);assert 'Lieblingsessen' in line.inner_text();before=paid();mode.press('End');active();assert paid()==before;seek(13.8);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
+          page.get_by_role('button',name='Change',exact=True).click();a=page.get_by_role('combobox',name='Primary track');b=page.get_by_role('combobox',name='Supporting track');assert a.locator('option:checked').inner_text()=='German (auto-generated)' and b.locator('option:checked').inner_text()=='German (Germany)'
+          for _ in range(60):
+            cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
+            if cached and any(len(e['result']['rows'])==1206 for e in cached['entries']):break
+            page.wait_for_timeout(100)
+          else:raise AssertionError('The 1206-cue reference was not preserved')
+          # Explicit reversed precedence still works, and reselecting it in the
+          # same tab reuses the distinct cache key without another provider call.
+          a.press('Home');a.press('ArrowDown');b.press('Home');b.press('ArrowDown');b.press('ArrowDown');active();assert paid()==before;seek(14.1);assert 'Lieblingsmesser' in line.inner_text()
+          mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before;assert 'Lieblingsmesser' in line.inner_text()
+          # Previously cached edge gap from an identical ordered source pair:
+          # project out only obsolete supporting ID when reusing; no paid call.
+          worker.evaluate("""async()=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.result.rows.length===1206);e.result.rows.push({id:1209,start:13.6,end:14.5,text:'Mein Lieblingsmesser.',words:null,review:null});e.result.rows.sort((a,b)=>a.start-b.start||a.id-b.id);await chrome.storage.local.set({[k]:bucket})}""")
+          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(14.1);assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before and 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text();mode.press('Home');assert 'Lieblingsessen' in line.inner_text();print('PASS verified original ASR 1206 cues preserved over 688 manual; adjacent wrong cue excluded, explicit override respected, distinct ordered cache reused and legacy bad gap filtered without model calls',flush=True)
+        if source_priority_only:
+          source_priority_regressions();assert not errors,errors;raise SystemExit(0)
         def review_load_regressions():
           page.goto('https://www.youtube.com/watch?v=fixture15');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture15&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(1.2)
           worker.evaluate("nativeDelay=25;nativeFailure='';nativeFailureAt=0");before=paid();mode.press('End');active();assert paid()==before+12;assert 'A fictional line 0.' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();assert page.get_by_role('combobox',name='Uncertain caption').count()==0
@@ -197,6 +301,35 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               mode.press('Home');worker.evaluate('durableMerge.clear()');page.wait_for_timeout(200)
         if review_only:
           review_regressions();assert not errors,errors;print('PASS focused Smart Merge review regressions');raise SystemExit(0)
+        def catalog_revision_regressions():
+          global hold_catalog
+          worker.evaluate("nativeDelay=2500;nativeFailure='';nativeFailureAt=0")
+          # Same active audio, vssId, language, name and index, but support track ID
+          # changes while one already-admitted native request is pending.
+          page.goto('https://www.youtube.com/watch?v=fixtureAuditIdentity');page.wait_for_selector('#subtitle-mine-bar')
+          page.evaluate("""()=>{window.catalogVersion='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[1].baseUrl+='&id='+catalogVersion;return r};fetch('/api/timedtext?v=fixtureAuditIdentity&lang=de&fmt=json3')}""")
+          page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.2);before=paid();mode.press('End')
+          for _ in range(120):
+            if paid()>before:break
+            page.wait_for_timeout(30)
+          assert paid()==before+1;page.evaluate("catalogVersion='B'");page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=15000);assert paid()==before+1;assert 'gelerent' in line.inner_text()
+          # MAIN's full advertised binding permits a legitimate observed response
+          # without another network read, but revised primary must be reacquired.
+          worker.evaluate('nativeDelay=100');page.goto('https://www.youtube.com/watch?v=fixtureAuditRevision');page.wait_for_selector('#subtitle-mine-bar')
+          page.evaluate("""()=>{window.captionRevision='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[0].baseUrl+='&revision='+captionRevision;return r};fetch('/api/timedtext?v=fixtureAuditRevision&lang=de&fmt=json3&revision=A')}""")
+          page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(16.2);assert 'Frau Winterfeld' in line.inner_text();count=len(requests);mode.press('End');active();assert not any('revision=A' in u for u in requests[count:]);mode.press('Home');page.evaluate("captionRevision='B'");count=len(requests);mode.press('End');active();assert any('revision=B' in u for u in requests[count:]);assert 'New current original caption.' in line.inner_text()
+          # Direct supporting response captured under A completes after same-key
+          # B replaces the catalog. Never forward the stale bytes or send to AI.
+          page.goto('https://www.youtube.com/watch?v=fixtureAuditDelayed');page.wait_for_selector('#subtitle-mine-bar')
+          page.evaluate("""()=>{window.catalogVersion='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[1].baseUrl+='&id='+catalogVersion;return r};fetch('/api/timedtext?v=fixtureAuditDelayed&lang=de&fmt=json3')}""")
+          page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.2);hold_catalog=True;before=paid();mode.press('End')
+          for _ in range(120):
+            if held_catalog:break
+            page.wait_for_timeout(30)
+          assert held_catalog and paid()==before;page.evaluate("catalogVersion='B'");hold_catalog=False;r,rows=held_catalog.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('support: track_unavailable')",timeout=15000);assert paid()==before;assert 'gelerent' in line.inner_text()
+          print('PASS same-key catalog identity change during AI, exact observed-response reuse versus revised primary, delayed direct response rejected before any paid send',flush=True)
+        if catalog_only:
+          catalog_revision_regressions();assert not errors,errors;raise SystemExit(0)
         seek(12.2);assert 'gelerent' in line.inner_text();assert mode.input_value()=='original' and paid()==0
         mode.select_option('merge');page.wait_for_timeout(300);assert mode.input_value()=='original' and paid()==0
         translation=page.get_by_role('combobox',name='Translation',exact=True);translation.press('Home');translation.press('ArrowDown');translation.press('ArrowDown');page.wait_for_function("document.querySelector('.sm-translation-text').textContent.includes('Loading site translation')");
@@ -291,6 +424,10 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         review_regressions()
         native_regressions()
         review_load_regressions()
+        source_priority_regressions()
+        catalog_revision_regressions()
+        evidence_regressions()
+        revision_evidence_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()
