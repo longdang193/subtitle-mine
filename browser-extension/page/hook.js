@@ -71,6 +71,7 @@
     // A previous successful response may be used while a later request is
     // pending. Once a newer valid response wins, an older one cannot replace it.
     const live=provenance(url),proof=observed&&sameProof(observed,live)?observed:null;
+    try{if(window.SubtitleMineObserveCaption?.(url,text,proof,order))return true}catch{}
     if(!remember(url,text,order,proof))return false;
     window.postMessage({ dualsub: 'track', videoId: url.searchParams.get('v'), lang: url.searchParams.get('lang') || '', trackKey:sourceKey(), audioProof:proof,text }, location.origin);
     return true;
