@@ -190,12 +190,33 @@ with tempfile.TemporaryDirectory(prefix="subtitle-netflix-") as tmp:
             assert page.evaluate("__seeks")==[3000,7000]
             assert page.evaluate("__directSeeks")==[]
             sidebar.get_by_role("button",name="Close transcript").click()
+            # Sentence-mode Ctrl+Space uses the native session seek at the
+            # first chunk even when the displayed chunk is the final one.
+            page.evaluate("v.pause();fixtureSeek(3.2)")
+            page.wait_for_function("!v.seeking&&document.querySelector('.sm-line').textContent==='heute Deutsch.'")
+            worker.evaluate("chrome.storage.local.set({subtitleMineListening:'sentence'})")
+            page.wait_for_function("document.querySelector('[aria-label=\"Listening mode\"]').value==='sentence'")
+            page.keyboard.press("Control+Space")
+            page.wait_for_function("__seeks.length===3")
+            assert page.evaluate("__seeks")==[3000,7000,1000]
+            assert page.evaluate("__directSeeks")==[]
+            page.wait_for_function("!v.paused&&!v.seeking&&document.querySelector('.sm-line').textContent==='Wir lernen'")
+            worker.evaluate("chrome.storage.local.set({subtitleMineListening:'off'})")
+            page.wait_for_function("document.querySelector('[aria-label=\"Listening mode\"]').value==='off'")
+            # Exact same-start native overlapping cues form one visible interval.
+            # Replay must target that interval, not a stale individual speaker.
+            page.evaluate("()=>{v.pause();const t=v.textTracks[0];t.addCue(new VTTCue(10,11,'Same start.'));t.addCue(new VTTCue(10,12,'Other voice.'));fixtureSeek(10.3)}")
+            page.wait_for_function("!v.seeking&&document.querySelector('.sm-line').textContent.includes('Same start.')&&document.querySelector('.sm-line').textContent.includes('Other voice.')")
+            page.keyboard.press("Control+Space")
+            page.wait_for_function("__seeks.length===4")
+            assert page.evaluate("__seeks")==[3000,7000,1000,10000] and page.evaluate("__directSeeks")==[]
+            page.wait_for_function("!v.paused&&!v.seeking")
             # If Netflix changes the player API, fail closed rather than fall
             # back to direct HTMLMediaElement.currentTime (which can hang it).
             page.evaluate("v.pause();window.netflix=null")
             replay.click()
             page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Seek using')")
-            assert page.evaluate("__seeks")==[3000,7000] and page.evaluate("__directSeeks")==[]
+            assert page.evaluate("__seeks")==[3000,7000,1000,10000] and page.evaluate("__directSeeks")==[]
             page.get_by_role("button",name="Toggle transcript",exact=True).click()
             sidebar.wait_for()
             assert "Wir lernen" in sidebar.inner_text()

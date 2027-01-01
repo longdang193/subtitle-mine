@@ -4,7 +4,7 @@
     let resultVersion=0,notifiedVersion=-1;
     let prefs=T.settings(), ready=false, revision=0, controls=null, row=null, mode=null,target=null,source=null,body=null,origin=null,prepare=null;
     let busy=false,lastLocal=null,blockedPair='',blockedState='', trackBuffer=new Map(), siteRequests=new Map(), nativeCache=null, timer=null, timerKey=null;
-    let lastAlignment=null;
+    let lastAlignment=null,historyState=null,historySnapshot=null,pastFailures=new WeakSet();
     const engine=T.localEngine();
     const onlineCache=new Map();let onlineBusy=false,onlineFailure='',onlineEpoch=0,onlineContext='';
     const onlineKey=(s,lang,text)=>JSON.stringify([s.id,s.sourceKey,lang,prefs.target,text]);
@@ -17,17 +17,23 @@
       const context=JSON.stringify([s.id,s.sourceKey,lang,prefs.target]);
       if(context!==onlineContext){onlineContext=context;onlineFailure='';onlineEpoch++}
       const text=s.cue.text,saved=onlineResult(s,lang,text);
-      if(saved!==undefined){render(saved,'Online AI');return}
+      const earlier=(s.historyRows||[]).map(item=>item.cue).filter(cue=>cue.text.length<=2000&&!cue.text.includes('\0')&&onlineResult(s,lang,cue.text)===undefined);
+      if(saved!==undefined&&!earlier.length){render(saved,'Online AI');return}
+      // Keep the current translation on screen even while filling a missing
+      // earlier row. One shared request/batch and cache serve panel and sidebar.
+      const show=(message,canRetry=false)=>saved===undefined?render(message,'',canRetry):render(saved,'Online AI',canRetry);
       const retrySingle=retry&&T.retrySingleCaption(onlineFailure);
       if(retry)onlineFailure='';
-      if(onlineFailure){render(T.onlineErrorMessage(onlineFailure),'',true);return}
-      if(document.visibilityState!=='visible'){render('Online AI paused in background.');return}
-      if(onlineBusy){render('Translating with online AI.');return}
-      const texts=retrySingle?[text]:T.batch(s.fragment?[s.cue]:s.cues,s.fragment?0:s.active,t=>onlineResult(s,lang,t)!==undefined);
+      if(onlineFailure){show(T.onlineErrorMessage(onlineFailure),true);return}
+      if(document.visibilityState!=='visible'){show('Online AI paused in background.');return}
+      if(onlineBusy){show('Translating with online AI.');return}
+      const has=t=>onlineResult(s,lang,t)!==undefined;
+      const texts=retrySingle?[saved===undefined?text:earlier.at(-1).text]:
+        saved===undefined?T.batch(s.fragment?[s.cue]:s.cues,s.fragment?0:s.active,has,earlier):T.batch(earlier,0,has);
       const targetLang=prefs.target,payload={type:'translate',source:lang,target:targetLang,texts};
-      if(!T.validOnline(payload)){render('Caption exceeds the online translation limit.');return}
+      if(!T.validOnline(payload)){show('Caption exceeds the online translation limit.');return}
       onlineBusy=true;const epoch=onlineEpoch, keys=texts.map(t=>onlineKey(s,lang,t));
-      render('Translating with online AI.');
+      show('Translating with online AI.');
       chrome.runtime.sendMessage({watchUrl:location.href,payload}).then(answer=>{
         const current=getState();
         if(epoch!==onlineEpoch||prefs.mode!=='online'||current.id!==s.id||current.sourceKey!==s.sourceKey||!current.valid)return;
@@ -46,6 +52,48 @@
     document.addEventListener('visibilitychange',()=>update());
     const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
     const setText=(el,value)=>{if(el.textContent!==value)el.textContent=value};
+    function historyResults(s){
+      if(!s?.historyRows?.length||!ready||prefs.mode==='off'||!s.valid)return [];
+      const lang=T.code(s.language)||prefs.source;
+      if(historySnapshot?.items===s.historyRows&&historySnapshot.version===resultVersion&&historySnapshot.prefs===prefs&&historySnapshot.lang===lang)
+        return historySnapshot.results;
+      let rows=null;
+      if(['auto','site'].includes(prefs.mode)&&!s.fragment){
+        rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
+        if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
+      }
+      const results=s.historyRows.map(item=>{
+        if(lang&&lang===prefs.target)return {item,text:'',label:'',same:true};
+        const siteResult=T.aligned(rows,item.cue);
+        if(siteResult)return {item,text:siteResult,label:'Site captions'};
+        const text=!lang||prefs.mode==='site'?'':prefs.mode==='online'?
+          onlineCache.get(onlineKey(s,lang,item.cue.text))||'':engine.peek(lang,prefs.target,item.cue.text)||'';
+        return {item,text,label:text?(prefs.mode==='online'?'Online AI':'Local AI'):''};
+      });
+      historySnapshot={items:s.historyRows,version:resultVersion,prefs,lang,results};
+      return results;
+    }
+    function renderHistory(){
+      const s=historyState;
+      if(!s?.historyRows?.length){historySnapshot=null;return}
+      const hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||!!s.cue.nativeOnly;
+      if(hidden){for(const item of s.historyRows)if(!item.row.hidden)item.row.hidden=true;return}
+      const lang=T.code(s.language)||prefs.source;
+      for(const {item,text,label,same} of historyResults(s)){
+        const pair=lang+'>'+prefs.target;
+        const pending=same?'Translation language matches the original.':
+          prefs.mode==='site'?(s.site==='youtube'&&typeof siteRequests.get(trackKey(s))==='number'?'Loading site translation.':'No matching site translation.'):
+          !lang?'Choose the source fallback language for AI.':
+          prefs.mode==='online'?(item.cue.text.length>2000?'Caption exceeds the online translation limit.':
+            onlineFailure?T.onlineErrorMessage(onlineFailure):document.visibilityState!=='visible'?'Online AI paused in background.':'Waiting for translation.'):
+          blockedPair===pair?(blockedState==='prepare'?'Local language model needs preparation.':'Local AI unavailable for this language pair.'):
+          pastFailures.has(item.cue)?'Local AI could not translate this caption.':'Waiting for translation.';
+        setText(item.body,text||pending);setText(item.origin,label);
+        item.body.classList.toggle('sm-pending',!text);
+        if(item.origin.hidden!==!label)item.origin.hidden=!label;
+        if(item.row.hidden)item.row.hidden=false;
+      }
+    }
     function select(label,values){
       const wrap=make('label','sm-translation-option'),box=make('select');
       wrap.append(make('span','',label),box);
@@ -61,6 +109,7 @@
       setText(prepare,prefs.mode==='online'?'Retry online AI':'Prepare local AI');
       const title=prefs.mode==='online'?'Retry the configured online AI provider':'Download or initialize Chrome local AI';
       if(prepare.title!==title)prepare.title=title;
+      renderHistory();
       if(notifiedVersion!==resultVersion){notifiedVersion=resultVersion;onResultsChanged()}
     }
     function apply(value){
@@ -70,7 +119,7 @@
           const s=getState();
           if(s.site==='youtube'&&s.sourceKey)window.postMessage({dualsub:'subtitle-mine-translation-cancel',videoId:s.id,trackKey:s.sourceKey},location.origin);
         }
-        resultVersion++;lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';
+        resultVersion++;lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';pastFailures=new WeakSet();
         clearTimeout(timer);timer=null;timerKey=null;
         if(!['auto','local'].includes(next.mode)||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
         lastAlignment=null;
@@ -113,7 +162,7 @@
       prepare.addEventListener('click',e=>{
         if(!e.isTrusted||busy||onlineBusy)return;
         if(prefs.mode==='online'){update(true);return}
-        blockedPair='';blockedState='';lastLocal=null;
+        blockedPair='';blockedState='';lastLocal=null;pastFailures=new WeakSet();
         update(true);
       });
       row.append(body,origin,prepare);
@@ -199,41 +248,55 @@
     function update(allowDownload=false,state=null){
       if(!row)return;
       const s=state||getState(),hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||!!s.cue.nativeOnly;
+      historyState=s;
       if(row.hidden!==hidden)row.hidden=hidden;
       if(hidden){lastAlignment=null;if(nativeCache&&!nativeCacheValid(s))clearNativeCache();render('');return}
       const lang=T.code(s.language)||prefs.source;
       if(lang&&lang===prefs.target){render('Translation language matches the original.');return}
+      let currentText=null,currentLabel='';
       if(prefs.mode==='auto'||prefs.mode==='site'){
         const translated=nativeTranslation(s);
-        if(translated){render(translated,'Site captions');return}
-        if(s.site==='youtube'&&!s.fragment&&s.sourceKey&&typeof siteRequests.get(trackKey(s))==='number'){
+        if(translated){currentText=translated;currentLabel='Site captions'}
+        else if(s.site==='youtube'&&!s.fragment&&s.sourceKey&&typeof siteRequests.get(trackKey(s))==='number'){
           render('Loading site translation…');return;
         }
-        if(prefs.mode==='site'){render('No matching site translation.');return}
+        if(prefs.mode==='site'){render(translated||'No matching site translation.',currentLabel);return}
       }
-      if(!lang){render('Choose the source fallback language for AI.');return}
+      if(!lang){render(currentText||'Choose the source fallback language for AI.',currentLabel);return}
       if(prefs.mode==='online'){online(s,lang,allowDownload);return}
-      const text=s.cue.text,pair=lang+'>'+prefs.target;
+      const pair=lang+'>'+prefs.target;
+      let text=s.cue.text,past=null;
+      if(currentText===null){currentText=engine.cached(lang,prefs.target,text);if(currentText!==null)currentLabel='Local AI'}
+      const show=(message,canPrepare=false)=>currentText===null?render(message,'',canPrepare):render(currentText,currentLabel,canPrepare);
+      if(currentText!==null){
+        // Current work has priority. Fill only missing visible earlier rows,
+        // never queue skipped captions or start a second local operation.
+        past=historyResults(s).find(({item,text,same})=>!text&&!same&&!pastFailures.has(item.cue))?.item.cue;
+        if(!past){show('');return}
+        text=past.text;
+      }
       const request=JSON.stringify([lang,prefs.target,text]);
-      const cached=engine.cached(lang,prefs.target,text);
-      if(cached!==null){render(cached,'Local AI');return}
       if(blockedPair===pair&&!allowDownload){
-        render(blockedState==='prepare'?'Local language model needs preparation.':'Local AI unavailable for this language pair.','',blockedState==='prepare');return;
+        show(blockedState==='prepare'?'Local language model needs preparation.':'Local AI unavailable for this language pair.',blockedState==='prepare');return;
       }
-      if(lastLocal?.request===request&&!allowDownload){
-        render(lastLocal.state==='same'?'Translation language matches the original.':'Local AI could not translate this caption.');return;
+      if(!past&&lastLocal?.request===request&&!allowDownload){
+        show(lastLocal.state==='same'?'Translation language matches the original.':'Local AI could not translate this caption.');return;
       }
-      if(busy){render('Translating…');return}
-      busy=true;render(allowDownload?'Preparing local AI…':'Translating…');
-      const startedMode=prefs.mode;
+      if(busy){show('Translating…');return}
+      busy=true;show(allowDownload?'Preparing local AI…':'Translating…');
+      const startedPrefs=prefs;
+      const stillCurrent=()=>{const current=getState();return prefs===startedPrefs&&current.id===s.id&&current.sourceKey===s.sourceKey};
       engine.run(lang,prefs.target,text,{allowDownload,progress:value=>{
-        if(prefs.mode!=='off'&&startedMode===prefs.mode&&getState().cue?.text===text)
+        if(!past&&stillCurrent()&&getState().cue?.text===text)
           render('Preparing local AI '+Math.round(value*100)+'%…');
       }}).then(result=>{
-        lastLocal=result.state==='cancelled'?null:{request,state:result.state};
+        if(result.state==='ok')resultVersion++;
+        if(!stillCurrent())return;
+        if(!past)lastLocal=result.state==='cancelled'?null:{request,state:result.state};
+        if(!['ok','cancelled','prepare','unavailable'].includes(result.state))pastFailures.add(past||s.cue);
         if(result.state==='prepare'||result.state==='unavailable'){
           blockedPair=pair;blockedState=result.state;
-        }else if(result.state==='ok'){resultVersion++;blockedPair='';blockedState=''}
+        }else if(result.state==='ok'){blockedPair='';blockedState=''}
       }).finally(()=>{
         busy=false;update();
       });

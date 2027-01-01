@@ -43,13 +43,19 @@
   const singleRetry=new Set(['response_too_large','invalid_response','empty_response','response_truncated','invalid_json','translation_count_mismatch','invalid_translation']);
   const onlineErrorMessage=status=>onlineErrors.get(status)||'Online translation failed.';
   const retrySingleCaption=status=>singleRetry.has(status);
-  function batch(cues,index,has){
+  function batch(cues,index,has,earlier=[]){
     const rows=[],first=cues[index];let size=0;
-    for(const cue of cues.slice(index,index+8)){
+    const add=cue=>{
       const text=cue.text;
-      if(cue.start-first.start>35||!text||text.length>2000||cue.nativeOnly||size+text.length>6000)break;
-      if(has(text)||rows.includes(text))continue;
-      rows.push(text);size+=text.length;
+      if(!text||text.length>2000||cue.nativeOnly||size+text.length>6000||rows.length>=8)return false;
+      if(!has(text)&&!rows.includes(text)){rows.push(text);size+=text.length}
+      return true;
+    };
+    for(const cue of cues.slice(index,index+8)){
+      if(cue.start-first.start>35||!add(cue))break;
+      // Preserve current-caption priority, then fill missing visible sentence
+      // history before spending the existing bounded batch on future cues.
+      if(cue===first)for(const prior of earlier)add(prior);
     }
     return rows;
   }

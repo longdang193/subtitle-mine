@@ -114,6 +114,11 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             assert page.evaluate("document.querySelector('#player').classList.contains('sm-caption-player')")
             assert all(page.get_by_role("button", name=name).is_disabled() for name in
                        ("Previous subtitle", "Replay subtitle", "Next subtitle"))
+            # A shortcut cannot bypass an intentionally disabled native seek
+            # (the media element clock is not the movie clock on Disney+).
+            page.locator('#subtitle-mine-bar').focus()
+            page.keyboard.press('Control+Space')
+            assert page.evaluate("window.calls")==[] and page.evaluate("window.rawCalls")==[]
             # The native renderer still exists and updates while visual suppression
             # is applied. The preference must never toggle actual player captions.
             native = page.locator("#native")
