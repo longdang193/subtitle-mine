@@ -235,3 +235,50 @@ test('overlapping identical support-only gaps are not inserted twice; adjacent d
  const p=M.plan(a,b);assert.deepEqual(p.rows.filter(r=>r.reason==='gap').map(r=>[r.start,r.end,r.text]),[[7,7.8,'Missing phrase.'],[8,8.5,'Another statement.']]);
  const cached=[...p.rows,{id:a.length+3,start:7.5,end:8.0,text:'Missing phrase.'}].sort((a,b)=>a.start-b.start);assert.deepEqual(M.pruneCachedGaps(cached,a),p.rows);
 });
+
+function contextualNameFixture({primary='Wir treffen Herrn Rob Hol am Seil.',support='Wir treffen Herrn Rob Hall am Seil.',before='Ich glaube, wir treffen Herrn Rob Hall am Seil.',after='Wie gesagt, wir treffen Herrn Rob Hall am Seil.',extra='Wir bleiben dort.',language='de',verified=true,glossary='',beforeSupport=before,afterSupport=after,beforeTime=5,afterTime=11,targetTime=8,supportTime=targetTime}={}){
+ const p=[row(1,2,'Er wartet hier.'),row(beforeTime,beforeTime+1,before),row(targetTime,targetTime+1,primary),row(afterTime,afterTime+1,after),row(15,16,extra)].sort((a,b)=>a.start-b.start);
+ const s=p.map(r=>r.text===primary?row(supportTime,supportTime+1,support):r.text===before?{...r,text:beforeSupport}:r.text===after?{...r,text:afterSupport}:r).sort((a,b)=>a.start-b.start);
+ const result=M.plan(p,s,{verified,language,glossary}),target=result.rows.find(r=>r.primary?.text===primary),batch=M.batches(result.rows).flat().filter(x=>x.id===target.id);return {p,s,result,target,batch};
+}
+function decideContextual(f,decision='support',base='Video title: Fictional'){
+ const context=M.batchContext(base,f.result.rows,f.batch);if(f.batch.length)assert.ok(M.apply(f.result.rows,f.batch.map(x=>({id:x.id,decision,text:decision==='review'||decision==='primary'?x.primary:x.support})),f.batch,context.corroborated));return context;
+}
+test('exact AI support becomes rendered wording only with a corroborated localized name in two independently agreed adjacent utterances',()=>{
+ for(const opts of [{},{primary:'Wir treffen Rob Hol am Seil.',support:'Wir treffen Rob Hall am Seil.',before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wie gesagt, wir treffen Rob Hall am Seil.',glossary:'Alias: Rob Hol => Rob Hall'},{language:'en',primary:'We meet Mr. Scott Fisher at the shelter.',support:'We meet Mr. Scott Fischer at the shelter.',before:'As agreed, we meet Mr. Scott Fischer at the shelter.',after:'Remember, we meet Mr. Scott Fischer at the shelter.'}]){
+  const f=contextualNameFixture(opts),original=f.target.primary.text,ctx=decideContextual(f);assert.ok(f.target.evidence);assert.equal(ctx.corroborated.size,1);assert.match(ctx.context,/Agreed nearby item/);assert.notEqual(f.target.text,original);assert.equal(f.target.text,f.target.support);assert.equal(f.target.review,undefined);const rendered=M.materialize(f.result.rows).find(r=>r.start===f.target.start);assert.equal(rendered.text,f.target.support);assert.equal(rendered.end,f.target.end);
+ }
+});
+test('contextual gate rejects generic repetition, unrelated name and old-form contradiction, mismatch, missing evidence, drift and overlap',()=>{
+ const cases=[
+  {primary:'Wir wollen leben.',support:'Wir wollen kleben.',before:'Ich glaube, wir wollen kleben.',after:'Wie gesagt, wir wollen kleben.'},
+  {primary:'Wir treffen Herrn Hans Leben am Seil.',support:'Wir treffen Herrn Hans Kleben am Seil.',before:'Ich glaube, wir treffen Herrn Hans Kleben am Seil.',after:'Wie gesagt, wir treffen Herrn Hans Kleben am Seil.'},
+  {before:'Ich kenne Rob Hall aus dem Film.',after:'Rob Hall wartet dort.'},
+  {before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wir treffen Scott Hall am Seil.'},
+  {extra:'Wir kennen auch Rob Hol.'},{extra:'Wir kennen auch rob hol.'},{extra:'Rob hol ist eine andere Person als Rob Hall.'},{extra:'Herr hol ist auch dabei.'},
+  {primary:'Wir treffen Rob Hol am Seil.',support:'Wir treffen Rob Hall am Seil.',before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wie gesagt, wir treffen Rob Hall am Seil.',glossary:'Rob Hall'},
+  {primary:'Wir treffen Rob Hol am Seil.',support:'Wir treffen Rob Hall am Seil.',before:'Ich glaube, wir treffen Rob Hall am Seil.',after:'Wie gesagt, wir treffen Rob Hall am Seil.',glossary:'Alias: Rob Hol => Rob Hall\nAlias: Rob Hol => Rob Hill'},
+  {primary:'Wir besuchen Schloss Burg am Abend.',support:'Wir besuchen Schloss Berg am Abend.',before:'Ich glaube, wir besuchen Schloss Berg am Abend.',after:'Wie gesagt, wir besuchen Schloss Berg am Abend.'},
+  {beforeSupport:'Ich glaube, wir treffen Rob Hol am Seil.'},
+  {verified:false},{language:'fr'},{supportTime:8.4},{beforeTime:7.5},{afterTime:25},
+  {primary:'Wir Treffen Rob Hol Am Seil.',support:'Wir Treffen Rob Hall Am Seil.',before:'Ich glaube, wir Treffen Rob Hall Am Seil.',after:'Wie gesagt, wir Treffen Rob Hall Am Seil.'},
+  {primary:'Wir treffen Herrn Rob Jones am Seil.',support:'Wir treffen Herrn Rob Hall am Seil.'},
+ ];
+ for(const opts of cases){const f=contextualNameFixture(opts),ctx=decideContextual(f);assert.equal(ctx.corroborated.size,0,JSON.stringify(opts));assert.equal(f.target.text,f.target.primary.text,JSON.stringify(opts));}
+});
+test('spoken and written DE/EN facts, negation, signs, units and ordinary word joins stay original even with repeated support evidence',()=>{
+ const facts=['minus fünf','zwei','drei','fünfundzwanzig','fünfunddreißig','fünf Kilogramm','fünf Gramm','fünf Prozent','fünf Euro','erste','zweite','-5 Grad','keineswegs','mitnichten','unmöglich'];
+ for(const fact of facts){const tail=` am Seil ${fact}.`,f=contextualNameFixture({primary:'Wir treffen Herrn Rob Hol'+tail,support:'Wir treffen Herrn Rob Hall'+tail,before:'Ich glaube, wir treffen Herrn Rob Hall'+tail,after:'Wie gesagt, wir treffen Herrn Rob Hall'+tail});assert.equal(decideContextual(f).corroborated.size,0,fact);assert.equal(f.target.text,f.target.primary.text)}
+ for(const fact of ['five','four','five kilograms','minus five','first','cannot','hardly','unlikely',"won't"]){const tail=` at the shelter ${fact}.`,f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,0,fact);assert.equal(f.target.text,f.target.primary.text)}
+ const edits=[['minus fünf','fünf'],['zwei','drei'],['fünf Kilogramm','fünf Gramm'],['erste','zweite'],['keineswegs',''],['leben','kleben'],['wieder sehen','wiedersehen']];for(const [a,b] of edits){const f=contextualNameFixture({primary:`Wir sprechen über ${a}.`,support:`Wir sprechen über ${b}.`,before:`Ich glaube, wir sprechen über ${b}.`,after:`Wie gesagt, wir sprechen über ${b}.`});decideContextual(f);assert.equal(f.target.text,f.target.primary.text)}
+});
+test('context evidence is bounded and cannot authorize review, corrected, primary or stale/no-context responses',()=>{
+ for(const decision of ['review','corrected','primary']){const f=contextualNameFixture();const ctx=decideContextual(f,decision);assert.equal(ctx.corroborated.size,1);assert.equal(f.target.text,f.target.primary.text);}
+ const f=contextualNameFixture(),ctx=decideContextual(f,'support','x'.repeat(990));assert.equal(ctx.corroborated.size,0);assert.equal(ctx.context.length,990);assert.equal(f.target.text,f.target.primary.text);
+ const g=contextualNameFixture(),request=M.batchContext('Video title: Fictional',g.result.rows,g.batch);assert.ok(M.validNative({type:'smart_merge',fingerprint:'a'.repeat(32),language:'de',context:request.context,items:g.batch}));assert.ok(M.apply(g.result.rows,g.batch.map(x=>({id:x.id,decision:'support',text:x.support})),g.batch));assert.equal(g.target.text,g.target.primary.text);
+});
+
+test('duplicate old-name and surname-only contradictions veto automatic correction even without unique agreement anchors',()=>{
+ const p=[row(0,1,'Er wartet hier.'),row(2,3,'Herr hol ist auch dabei.'),row(5,6,'Ich glaube, wir treffen Herrn Rob Hall am Seil.'),row(8,9,'Wir treffen Herrn Rob Hol am Seil.'),row(11,12,'Wie gesagt, wir treffen Herrn Rob Hall am Seil.'),row(13,14,'Herr hol ist auch dabei.'),row(16,17,'Wir bleiben dort.')];
+ const s=p.map((r,i)=>i===3?{...r,text:'Wir treffen Herrn Rob Hall am Seil.'}:r);const result=M.plan(p,s,{verified:true,language:'de'}),target=result.rows.find(r=>r.id===3),batch=M.batches(result.rows).flat().filter(x=>x.id===3);assert.equal(target.evidence,undefined);const ctx=M.batchContext('',result.rows,batch);assert.equal(ctx.corroborated.size,0);assert.ok(M.apply(result.rows,batch.map(x=>({id:x.id,decision:'support',text:x.support})),batch,ctx.corroborated));assert.equal(target.text,p[3].text);
+});

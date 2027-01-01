@@ -1,0 +1,16 @@
+# Narrow evidence-backed Smart Merge name corrections
+
+## Scope and guard
+
+The existing selected-original and adjacent-gap fixes remain authoritative. This browser-only policy accepts a lexical change only when the native model explicitly returns `support` verbatim, both site tracks are associated with the verified active audio, local bracketing anchors support close one-to-one timing, and exactly one name-like token varies inside an otherwise identical cue. A person title (e.g. `Herrn`, `Mr.`) or explicit user-verified `Alias: <old two-token name> => <new two-token name>` is required; bare glossary/title input is not proof. Both adjacent independently agreed non-overlapping utterances must repeat the exact anchored phrase, and any nearby old-token reference in either source, including duplicates/case/diacritic variants, vetoes the correction. German/English only, with a conservative recognized spoken/written fact and negation screen independent of the native guard. No ordinary-word substitution, split/join guess, invented text, style/dialect rewrite, broad grouped lexical alignment, or confidence score is accepted.
+
+The nearby excerpts are complete, explicitly labeled context within the existing bridge protocol (≤1,000 context characters, ≤6,000 total, ≤8 items); no extra request. If context does not fit, abstain. Prior manual edit choices and exact-key older conservative cache results are retained without reprocessing. Fresh merges use a new version key; intentional native fingerprint invalidation remains unchanged. No mandatory review queue or default review count. Original switch remains immediate.
+
+Text corroboration is not audio ground truth. Even a repeated nearby name can refer to a different person. The deliberately narrow rule is a heuristic with abstention and does not guarantee a correct transcription or protection of every spoken fact.
+
+## Evidence and evaluation
+
+- Synthetic timed German and English positive title/name and explicit alias examples render the exact chosen supporting text at the original bounds; ordinary `leben`→`kleben` even with repeated neighboring phrase, distinct-place `Schloss Burg`→`Schloss Berg`, contradictory old forms, overlap, distance, different audio/language, fact-bearing clauses, native `review`/`corrected`, malformed and budget-limited cases retain primary.
+- Independent adversarial replay: 29/29 pass (2 positive corrections rendered, 27 abstain/invalid cases); earlier lowercase and duplicate contradiction defects fixed.
+- Existing approved 120 [CoVoGER](https://aclanthology.org/2025.emnlp-main.320/) recorded native decisions, replayed offline with no nearby jointly-agreed time evidence: 17 support / 1 corrected, 0 new displayed lexical changes and 0 output differences versus baseline. WER stays 22.57% rendered; native proposals 20.83%, oracle 17.52%. This public read-speech benchmark cannot establish contextual-caption accuracy and must not be used by inventing adjacency between unrelated samples. Synthetic targeted cases establish actual rendering behavior, not real-movie accuracy.
+- No extra paid provider calls, live video access or deployment during this implementation. Existing source priority, alignment, gap/dedup, stale catalog, listening/replay and cache regressions remain in test scope.
