@@ -233,4 +233,5 @@ test('overlapping identical support-only gaps are not inserted twice; adjacent d
  const a=[row(1,2,'First distinct anchor.'),row(5,6,'Second distinct anchor.'),row(10,11,'Third distinct anchor.'),row(15,16,'Fourth distinct anchor.')];
  const b=[...a.slice(0,2),row(7,7.8,'Missing phrase.'),row(7.5,8.0,'Missing phrase.'),row(8,8.5,'Another statement.'),...a.slice(2)];
  const p=M.plan(a,b);assert.deepEqual(p.rows.filter(r=>r.reason==='gap').map(r=>[r.start,r.end,r.text]),[[7,7.8,'Missing phrase.'],[8,8.5,'Another statement.']]);
+ const cached=[...p.rows,{id:a.length+3,start:7.5,end:8.0,text:'Missing phrase.'}].sort((a,b)=>a.start-b.start);assert.deepEqual(M.pruneCachedGaps(cached,a),p.rows);
 });

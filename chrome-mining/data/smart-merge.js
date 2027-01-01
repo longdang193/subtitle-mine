@@ -80,12 +80,18 @@
       return lo>0&&lo<primary.length&&start-latestEnd[lo-1]>=.75&&primary[lo].start-finish>=.75;
     };
   }
+  function uniqueGap(ends,row){const key=identity(row.text);if((ends.get(key)??-Infinity)>row.start)return false;ends.set(key,row.end);return true}
   // Exact-key legacy results may contain a formerly admitted edge-gap cue.
   // Primary IDs are [0, primary.length); only support-only higher IDs may be
   // projected out locally. Preserve explicit edits, never repeat model calls.
   function pruneCachedGaps(rows,primary){
     const a=clean(primary);if(!rows.some(r=>r.id>=a.length&&!r.review?.resolved))return rows;
-    const clear=insidePrimaryGap(a);return rows.filter(r=>r.id<a.length||r.review?.resolved||clear(r.start,r.end));
+    const clear=insidePrimaryGap(a),insertedGapEnd=new Map();return rows.filter(r=>{
+      if(r.id<a.length)return true;
+      if(r.review?.resolved){const key=identity(r.text);insertedGapEnd.set(key,Math.max(insertedGapEnd.get(key)??-Infinity,r.end));return true}
+      if(!clear(r.start,r.end))return false;
+      return uniqueGap(insertedGapEnd,r);
+    });
   }
   function plan(primary,support){
     const a=clean(primary),b=support?.length?clean(support):[],align=alignment(a,b),out=a.map((r,id)=>({id,primary:r,support:'',reason:'',start:r.start,end:r.end,text:r.text}));
@@ -131,7 +137,7 @@
         // Missing captions require several reliable matching timing anchors and
         // must fit wholly in a genuine gap. Use only a source cue's own time.
         if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&clearGap(x.start,x.end))
-          {const key=identity(x.text);if((insertedGapEnd.get(key)??-Infinity)>x.start)continue;insertedGapEnd.set(key,x.end);const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
+          {if(!uniqueGap(insertedGapEnd,x))continue;const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
     }
     for(const group of groups){
       if(group.merged||group.primary.size>64||group.support.length>64)continue;
