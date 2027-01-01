@@ -13,7 +13,7 @@ test('split/merged supporting cues preserve primary chunk timing and never dupli
  const b=[row(1,3,'Wir lernen heute Deutsch.'),row(4,5,'Ich bleibe'),row(5,6,'hier.')];
  const p=M.plan(a,b);assert.deepEqual(M.materialize(p.rows),a);assert.equal(p.rows[2].support,'Ich bleibe hier.');
  const changed=M.plan(a,[row(1,3,'Wir lernen heute Englisch.')]);assert.equal(changed.rows[0].support,'Wir lernen');assert.equal(changed.rows[1].support,'heute Englisch.');assert.equal(changed.rows[1].start,2);
- const ambiguous=M.plan(a,[row(1,3,'A substantially different caption.')]);assert.ok(ambiguous.rows[0].review);assert.deepEqual(M.materialize(ambiguous.rows),a);
+ const ambiguous=M.plan(a,[row(1,3,'A substantially different caption.')]);assert.equal(ambiguous.rows[0].review,undefined);assert.deepEqual(M.materialize(ambiguous.rows),a);
  const duplicate=M.plan([row(1,3,'Ich warte hier.'),row(1.15,3.15,'Ich warte hier.')],[]);assert.equal(duplicate.rows.length,1);assert.equal(duplicate.rows[0].end,3);
 });
 test('AI decisions preserve factual differences and reject invented or malformed result without partial edits',()=>{
@@ -98,9 +98,9 @@ test('diagnostic categorizes native failure and never prints untrusted provider 
 });
 
 
-test('oversize or unsupported control caption is isolated to review instead of blocking valid batch',()=>{
+test('oversize or unsupported control caption keeps original instead of blocking valid batch',()=>{
  const p=M.plan([row(1,2,'a'.repeat(1201)),row(3,4,'Unsafe\u0080 text.'),row(5,6,'Healthy caption')],[row(1,2,'b'.repeat(1201)),row(3,4,'Safe text.'),row(5,6,'Healthy caption.')]);const batches=M.batches(p.rows,true);
- assert.equal(batches.length,1);assert.deepEqual(batches[0].map(x=>x.id),[2]);assert.ok(p.rows[0].review);assert.ok(p.rows[1].review);
+ assert.equal(batches.length,1);assert.deepEqual(batches[0].map(x=>x.id),[2]);assert.equal(p.rows[0].review,undefined);assert.equal(p.rows[1].review,undefined);
 });
 
 
@@ -134,4 +134,23 @@ test('anonymous sole caption group verifies association with opaque stable audio
 test('late older observed response cannot replace newer cached native caption',async()=>{
  const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'},url=new URL(origin+'/api/timedtext?v=fixture&lang=de');const raw=[{vssId:'.de',languageCode:'de',baseUrl:url.href}];let listener;const messages=[],player={matches:()=>false,getAudioTrack:()=>({id:'de.1',languageCode:'de'}),getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw}}})},window={fetch(){assert.fail('observed cache should avoid network')},postMessage(d){messages.push(d)},addEventListener(_,fn){listener=fn}};vm.runInNewContext(source,{URL,window,location,AbortController,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});const proof=window.SubtitleMineCaptionProvenance(url);assert.ok(proof);window.SubtitleMineObserveCaption(url,'new validated caption',proof,2);window.SubtitleMineObserveCaption(url,'late older validated caption',proof,1);
  function send(dualsub,extra={}){listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}})}send('smart-merge-catalog');send('smart-merge-fetch',{key:proof.trackKey});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).text,'new validated caption');
+});
+
+test('1802 primary cues with 629 ambiguous alignments and 450 equivalent split cues are automatic-first',()=>{
+ const primary=[],support=[];let t=0;
+ for(let i=0;i<629;i++,t+=4){primary.push(row(t,t+1,`A fictional line ${i}.`),row(t+1,t+2,'Continue now.'));support.push(row(t,t+2,'Different unaligned text with more words.'))}
+ for(let i=0;i<450;i++,t+=4){primary.push(row(t,t+2,'We stay here today.'));support.push(row(t,t+1,'we stay'),row(t+1,t+2,'here today.'))}
+ for(let i=0;i<94;i++,t+=4){primary.push(row(t,t+1,'Wir sehen uns am Nordtor.'));support.push(row(t,t+1,'Wir sehen uns am Osttor.'))}
+ const p=M.plan(primary,support),batches=M.batches(p.rows);assert.equal(p.rows.length,1802);assert.equal(p.rows.filter(r=>r.review).length,0);assert.equal(batches.length,12);assert.equal(batches.flat().length,94);
+ for(const batch of batches)assert.ok(M.apply(p.rows,batch.map(x=>({id:x.id,decision:'primary',text:x.primary})),batch));assert.equal(p.rows.filter(r=>r.review).length,0);assert.deepEqual(M.materialize(p.rows),primary);
+});
+test('connected split groups retain original and do not duplicate or attribute ambiguous support',()=>{
+ const a=[row(1,2,'Wir bleiben'),row(2,3,'hier und gehen.'),row(3,4,'Weiter ins Tal.')];
+ const b=[row(1,2.6,'wir bleiben hier'),row(2.6,4,'und gehen. Weiter ins Tal.')];const p=M.plan(a,b);assert.equal(M.batches(p.rows).length,0);assert.deepEqual(M.materialize(p.rows),a);assert.ok(p.rows.every(r=>!r.review));
+ const bad=M.plan(a,[row(1,3,'Wir bleiben hier und gehen.'),row(2,4,'Andere Worte, ganz anders.')]);assert.equal(M.batches(bad.rows).length,0);assert.deepEqual(M.materialize(bad.rows),a);
+ const facts=M.plan([row(1,3,'Temperatur \u22125 Grad.')],[row(1,2,'Temperatur'),row(2,3,'5 Grad.')]);assert.equal(M.batches(facts.rows).length,1);assert.deepEqual(M.materialize(facts.rows),[row(1,3,'Temperatur \u22125 Grad.')]);
+});
+
+test('an overwide supporting cue stops bounded alignment and retains every primary without queue or failure',()=>{
+ const a=Array.from({length:100},(_,i)=>row(i,i+1,`Primary ${i}.`)),b=[row(0,100,'A single wide cue.')];const p=M.plan(a,b);assert.equal(p.align.confident,false);assert.deepEqual(M.materialize(p.rows),a);assert.equal(M.batches(p.rows).length,0);assert.ok(p.rows.every(r=>!r.review));
 });

@@ -29,3 +29,10 @@ test('quota preserves unrelated settings, clear token rejects late writer, seria
  const q=fake({quota:70000}),qc=C.create(q,()=>++now);for(let i=1;i<=6;i++)await qc.put(id(i),fp,{lang:'de',lowConfidence:false,rows:[{id:0,...row(1,2,'x'.repeat(1000)),review:null}]},'0');assert.ok(q.peek().entries.length<6);assert.ok(Buffer.byteLength(JSON.stringify(q.peek()))<70000-65536);
  assert.equal((await C.create(fake({fail:true})).get(id(1),fp,'de')).status,'cache_unavailable');
 });
+
+test('legacy 629 non-actionable reviews migrate under the same cache key, preserving resolved manual edits',async()=>{
+ const now=1000,s=fake(),c=C.create(s,()=>now),entry=result();entry.rows=Array.from({length:630},(_,i)=>({id:i,...row(i*2+1,i*2+2,'Original text.'),review:{primary:{text:'Original text.',words:null},support:'',proposal:'',reason:'Supporting text spans several primary chunks; boundaries are ambiguous. Keep the original or edit after listening.',resolved:false}}));
+ const last=entry.rows.at(-1);last.review={primary:{text:'Original text.',words:null},support:'New text.',proposal:'New text.',reason:'Uncertain',resolved:true};last.text='Manually saved.';
+ assert.equal((await c.put(id(1),fp,entry,'0')).status,'ok');const retrieved=await c.get(id(1),fp,'de');assert.equal(retrieved.status,'ok');assert.equal(retrieved.entry.result.rows.filter(r=>r.review&&!r.review.resolved).length,0);assert.equal(s.peek().entries[0].result.rows.filter(r=>r.review).length,1);
+ const decoded=C.decode(retrieved.entry.result,{key:id(1),fingerprint:fp});assert.equal(decoded.rows.at(-1).review.resolved,true);assert.equal(decoded.rows.at(-1).text,'Manually saved.');assert.equal(M.materialize(decoded.rows).length,630);assert.deepEqual(retrieved.entry.result.rows.map(({review,...r})=>r),entry.rows.map(({review,...r})=>r));
+});
