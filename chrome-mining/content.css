@@ -111,3 +111,6 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player vid
 #subtitle-mine-bar .sm-merge-cache-note:empty{display:none}
 #subtitle-mine-bar .sm-merge-disclosure{line-height:1.35;overflow-wrap:anywhere}
 #subtitle-mine-bar .sm-merge-note{min-width:0;flex:1 1 200px;line-height:1.35}
+
+#subtitle-mine-bar .sm-merge-coverage{flex:1 0 100%;min-width:0;line-height:1.35;overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-merge-coverage:empty{display:none}

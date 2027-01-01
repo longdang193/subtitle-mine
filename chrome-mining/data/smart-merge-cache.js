@@ -20,21 +20,40 @@
       const rendered=M.materialize([r])[0];if(!rendered)return null;
       const timed=copyWords(rendered.words),originalTimed=r.review&&r.primary?copyWords(r.primary.words):null;if(timed===undefined||originalTimed===undefined)return null;
       const review=r.review?{primary:r.primary?{text:r.primary.text,words:originalTimed}:null,support:r.support||'',proposal:r.review.proposal||'',reason:r.review.reason||'',resolved:!!r.review.resolved}:null;
+      if(review&&r.reason==='source-expansion'&&r.primary&&r.supportRow){
+        const supportWords=copyWords(r.supportRow.words);if(supportWords===undefined)return null;
+        review.timing={primaryStart:r.primary.start,primaryEnd:r.primary.end,supportStart:r.supportRow.start,supportEnd:r.supportRow.end,supportWords};
+      }
       rows.push({id:r.id,start:rendered.start,end:rendered.end,text:rendered.text,words:timed,review});
     }
     const result={lang:saved.lang,lowConfidence:!!saved.lowConfidence,rows};return validResult(result)?result:null;
   }
   function validResult(result){
     if(!plain(result,['lang','lowConfidence','rows'])||!M.supported.has(result.lang)||typeof result.lowConfidence!=='boolean'||!Array.isArray(result.rows)||!result.rows.length||result.rows.length>maxRows)return false;
-    let last=-Infinity,chars=0;const ids=new Set();
+    let last=-Infinity,extentEnd=-Infinity,expansionEnd=-Infinity,chars=0;const ids=new Set();
     for(const r of result.rows){
       if(!plain(r,['id','start','end','text','words','review'])||!Number.isInteger(r.id)||r.id<0||r.id>=40000||ids.has(r.id)||!time(r.start)||!time(r.end)||r.start<last||r.end<=r.start||!text(r.text)||words(r.words)===undefined)return false;
       last=r.start;ids.add(r.id);chars+=r.text.length;
-      const v=r.review;if(v!==null){
-        if(!plain(v,['primary','support','proposal','reason','resolved'])||typeof v.resolved!=='boolean'||!M.nativeText(v.support,4000)||!M.nativeText(v.proposal,1200)||!M.nativeText(v.reason,300)||v.primary!==null&&(!plain(v.primary,['text','words'])||!text(v.primary.text)||words(v.primary.words)===undefined))return false;
+      let cueStart=r.start,cueEnd=r.end,isExpansion=false;const v=r.review;if(v!==null){
+        const base=['primary','support','proposal','reason','resolved'],timing=v?.timing;
+        if(!(plain(v,base)||plain(v,[...base,'timing']))||typeof v.resolved!=='boolean'||!M.nativeText(v.support,4000)||!M.nativeText(v.proposal,1200)||!M.nativeText(v.reason,300)||v.primary!==null&&(!plain(v.primary,['text','words'])||!text(v.primary.text)||words(v.primary.words)===undefined))return false;
         if(!v.resolved&&(!v.primary||r.text!==v.primary.text))return false;
+        if(Object.hasOwn(v,'timing')){
+          if(!v.primary||!text(v.support,1200)||!plain(timing,['primaryStart','primaryEnd','supportStart','supportEnd','supportWords'])||![timing.primaryStart,timing.primaryEnd,timing.supportStart,timing.supportEnd].every(time)||timing.primaryEnd<=timing.primaryStart||timing.supportEnd<=timing.supportStart||words(timing.supportWords)===undefined)return false;
+          const gap=timing.primaryStart-timing.supportEnd,overlap=Math.min(timing.primaryEnd,timing.supportEnd)-Math.max(timing.primaryStart,timing.supportStart);
+          const duration=timing.supportEnd-timing.supportStart,primaryDuration=timing.primaryEnd-timing.primaryStart;
+          const sameSpan=Math.abs(timing.primaryStart-timing.supportStart)<=.2&&Math.abs(timing.primaryEnd-timing.supportEnd)<=.2&&overlap>=.9*Math.max(duration,primaryDuration);
+          if(!sameSpan&&(gap<0||gap>.25)||duration>6||primaryDuration>6||duration>3*primaryDuration)return false;
+          const useSupport=r.text===v.support;if(r.start!==(useSupport?timing.supportStart:timing.primaryStart)||r.end!==(useSupport?timing.supportEnd:timing.primaryEnd))return false;
+          cueStart=Math.min(timing.primaryStart,timing.supportStart);cueEnd=Math.max(timing.primaryEnd,timing.supportEnd);isExpansion=true;
+        }
         chars+=v.support.length+v.proposal.length+(v.primary?.text.length||0);
       }
+      // An optional expansion may restore either source interval later.
+      // Its union must never overlap any neighboring materialized or other
+      // restorable source span, even while the cached primary is displayed.
+      if(cueStart<expansionEnd||isExpansion&&cueStart<extentEnd)return false;
+      extentEnd=Math.max(extentEnd,cueEnd);if(isExpansion)expansionEnd=Math.max(expansionEnd,cueEnd);
       if(chars>2*1024*1024)return false;
     }return true;
   }
@@ -43,11 +62,12 @@
     const rows=result.rows.map(r=>{
       const rendered={start:r.start,end:r.end,text:r.text,...(r.words?{words:r.words}:{})},v=r.review;
       if(!v)return {id:r.id,start:r.start,end:r.end,text:r.text,primary:rendered,support:'',reason:''};
-      const primary=v.primary?{start:r.start,end:r.end,text:v.primary.text,...(v.primary.words?{words:v.primary.words}:{})}:null;
+      const primary=v.primary?{start:v.timing?.primaryStart??r.start,end:v.timing?.primaryEnd??r.end,text:v.primary.text,...(v.primary.words?{words:v.primary.words}:{})}:null;
+      const supportRow=v.timing?{start:v.timing.supportStart,end:v.timing.supportEnd,text:v.support,...(v.timing.supportWords?{words:v.timing.supportWords}:{})}:null;
       // For reviewed edited cues, retain the original review evidence and the
       // exact rendered timing/word anchors. A further manual edit remaps from
       // the original source, not from already changed text.
-      return {id:r.id,start:r.start,end:r.end,text:r.text,primary,support:v.support,reason:'',review:{proposal:v.proposal,reason:v.reason,resolved:v.resolved}};
+      return {id:r.id,start:r.start,end:r.end,text:r.text,primary,support:v.support,reason:supportRow?'source-expansion':'',...(supportRow?{supportRow}:{}),review:{proposal:v.proposal,reason:v.reason,resolved:v.resolved}};
     });
     M.pruneReviews(rows);
     const saved={...meta,rows,lang:result.lang,limited:false,lowConfidence:result.lowConfidence};saved.characters=rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0),0);saved.notCached=false;return saved;

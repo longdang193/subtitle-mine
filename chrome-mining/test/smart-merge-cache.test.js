@@ -56,3 +56,17 @@ test('cache migration retains meaningful punctuation, case and AI-rejected sourc
  assert.equal(decoded.rows.filter(M.actionableReview).length,3);
  assert.deepEqual(C.encode(decoded),loaded.entry.result);
 });
+
+
+test('expanded source timing persists for accepted output and optional compare or keep-original after reload',()=>{
+ const primary={start:8.1,end:9.1,text:'Mein Lieblingsmesser.',words:[{text:'Mein',time:8.1},{text:'Lieblingsmesser.',time:8.4}]},supportRow={start:6,end:8,text:'Ah, Nudeln, mein Lieblingsessen.',words:[{text:'Ah, Nudeln,',time:6},{text:'mein Lieblingsessen.',time:7}]};
+ const r={id:1,start:primary.start,end:primary.end,text:primary.text,primary,support:supportRow.text,supportRow,reason:'source-expansion',review:{proposal:supportRow.text,reason:'Optional',resolved:false}};
+ const saved={key:id(10),fingerprint:fp,lang:'de',rows:[{id:0,start:3,end:4,text:'Wir warten.',primary:{start:3,end:4,text:'Wir warten.'},support:''},r],lowConfidence:false,limited:false};
+ const original=C.encode(saved);assert.ok(original);let decoded=C.decode(original,{key:saved.key,fingerprint:fp});assert.deepEqual(M.materialize(decoded.rows)[1],primary);const restored=decoded.rows[1];assert.deepEqual(restored.supportRow,supportRow);
+ M.setRowText(restored,supportRow.text);restored.review.resolved=true;assert.deepEqual(M.materialize(decoded.rows)[1],supportRow);const accepted=C.encode(decoded);assert.ok(accepted);assert.equal(accepted.rows[1].start,6);
+ decoded=C.decode(accepted,{key:saved.key,fingerprint:fp});assert.deepEqual(M.materialize(decoded.rows)[1],supportRow);M.setRowText(decoded.rows[1],primary.text);assert.deepEqual(M.materialize(decoded.rows)[1],primary);assert.ok(C.encode(decoded));
+ M.setRowText(decoded.rows[1],supportRow.text);delete decoded.rows[1].review;const automated=C.encode(decoded);assert.ok(automated);assert.deepEqual(M.materialize(C.decode(automated,{key:saved.key,fingerprint:fp}).rows)[1],supportRow);
+ const bad=structuredClone(original);bad.rows[1].review.timing.supportEnd=7;assert.equal(C.validResult(bad),false);bad.rows[1].review.timing.supportEnd=8;bad.rows[1].start=6;assert.equal(C.validResult(bad),false);
+ const overlap=structuredClone(original);overlap.rows[0].end=6.01;assert.equal(C.validResult(overlap),false);
+ const next=structuredClone(original);next.rows.push({id:2,start:9,end:10,text:'Noch ein Satz.',words:null,review:null});assert.equal(C.validResult(next),false);
+});
