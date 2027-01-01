@@ -5,6 +5,7 @@ from urllib.parse import urlsplit,parse_qs
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[2]
 review_only='--review-only' in sys.argv
+native_only='--native-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -30,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailureAt&&nativeCalls.filter(x=>x.type==='smart_merge').length!==nativeFailureAt?'':nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'review',text:i.primary}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
     '''
     bg.write_text(stub+actual,encoding='utf-8');media=base/'fixture.mp4'
-    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];version=0;track_failure='';hold_merge=False
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
     with sync_playwright() as pw:
       ctx=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1280,'height':900})
       try:
@@ -50,6 +51,14 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             rows=list(alt_rows if params.get('kind')==['asr'] else base_rows)
             if version and params.get('kind')==['asr']:rows[-1]=(16150,17650,'Frau Winterfels steht hier.')
             if params.get('v') in (['fixture2'],['fixture5'],['fixture6'],['fixture8']):rows=[(1000+i*500,1450+i*500,'Wir kommen am '+('Osttor.' if params.get('kind')==['asr'] else 'Nordtor.')) for i in range(24)]
+            # Exact live failure shape: advertised URL + fmt is HTTP 200
+            # empty; player itself adds native context and yields real JSON3.
+            if params.get('v') in (['fixture9'],['fixture10'],['fixture11'],['fixture12'],['fixture13']):
+              asr=params.get('kind')==['asr'];rows=[(1000,2000,'Wir bleiben '+('am' if asr else 'im')+' Tal.')]
+              if 'pot' not in params:r.fulfill(status=200,content_type='application/json',body='');return
+              if asr and native_fail:r.fulfill(status=200,content_type='application/json',body='');return
+              if asr and native_hold:held_native.append((r,rows));return
+              r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture7']:
               stream=params.get('stream',['A'])[0];rows=[(1000,2000,'Original '+stream+' caption.' if params.get('kind')!=['asr'] else 'Supporting '+stream+' caption.')]
               if params.get('hold')==['1']:held_merge.append((r,rows));return
@@ -71,6 +80,44 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.04}',arg=t)
         def paid():return worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').length")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
+        def native_regressions():
+          global native_hold,native_fail
+          def prepare(video,unverified_initial=False):
+            page.goto('https://www.youtube.com/watch?v='+video);page.wait_for_selector('#subtitle-mine-bar')
+            page.evaluate("""()=>{const id=new URL(location.href).searchParams.get('v');window.activeAudio='opaque-audio-id';window.nativeSelections=[];window.captionChoice={languageCode:'de-DE',kind:'',vss_id:'.de-DE',id:'original-native-option'};const tracks=[{vssId:'a.de',languageCode:'de',kind:'asr',name:{simpleText:'German (auto-generated)'},baseUrl:location.origin+'/api/timedtext?v='+id+'&lang=de&kind=asr&signature=fixture'},{vssId:'.de-DE',languageCode:'de-DE',name:{simpleText:'German (Germany)'},baseUrl:location.origin+'/api/timedtext?v='+id+'&lang=de-DE&signature=fixture'}];p.getAudioTrack=()=>({id:activeAudio});p.getAvailableAudioTracks=()=>[];p.getPlayerResponse=()=>({videoDetails:{videoId:id,title:'Synthetic private caption access'},captions:{playerCaptionsTracklistRenderer:{captionTracks:tracks,audioTracks:[{captionTrackIndices:[1,0]}]}}});p.getOptions=()=>['track','tracklist','reload'];p.getOption=(module,option)=>option==='track'?captionChoice:[];const read=()=>{const t=tracks.find(t=>t.languageCode===captionChoice.languageCode&&(t.kind||'')===(captionChoice.kind||''));if(t)void fetch(t.baseUrl+'&fmt=json3&c=WEB&cbr=Chrome&cbrver=1&cos=Windows&cosver=1&cplatform=DESKTOP&cplayer=UNIPLAYER&cver=1&pot=fixture-proof&potc=1&xobt=1&xorb=1&xovt=1')};p.setOption=(module,option,value)=>{if(option==='track'){captionChoice={...value};nativeSelections.push([captionChoice.languageCode,captionChoice.kind||'',captionChoice.id||''])}else if(option==='reload'){nativeSelections.push(['reload']);}else return;read()};if(id==='fixture12')activeAudio='';read()}""")
+            page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(1.2);assert 'im Tal.' in line.inner_text();
+            if unverified_initial:page.evaluate("activeAudio='opaque-audio-id'")
+          # Auto fallback serially asks native player for supporting track and
+          # restores exact original option, without letting temporary text overwrite panel.
+          prepare('fixture9');before=paid();native_hold=True;mode.press('End')
+          for _ in range(100):
+            if held_native:break
+            page.wait_for_timeout(40)
+          assert held_native, 'Native player was not asked to acquire the empty track'
+          assert paid()==before and 'im Tal.' in line.inner_text();assert page.evaluate("p.getOption('captions','track').kind")=='asr';assert page.evaluate('v.paused&&Math.abs(v.currentTime-1.2)<.04')
+          native_hold=False;r,rows=held_native.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));active();assert paid()==before+1;assert page.evaluate("p.getOption('captions','track').id")=='original-native-option';assert page.evaluate('nativeSelections')==[['de','asr',''],['de-DE','','original-native-option']];assert page.evaluate('v.paused&&Math.abs(v.currentTime-1.2)<.04');assert 'im Tal.' in line.inner_text();mode.press('Home');assert 'im Tal.' in line.inner_text()
+          # No paid send if native acquisition returns empty, and original is restored.
+          prepare('fixture10');before=paid();native_fail=True;mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('support: track_empty')",timeout=18000);native_fail=False;assert paid()==before;assert page.evaluate("p.getOption('captions','track').id")=='original-native-option';assert 'im Tal.' in line.inner_text()
+          # Audio replacement while supporting native response is held must
+          # invalidate consent and not restore captions onto the new audio.
+          prepare('fixture11');before=paid();native_hold=True;mode.press('End')
+          for _ in range(100):
+            if held_native:break
+            page.wait_for_timeout(40)
+          assert held_native;page.evaluate("activeAudio='different-audio-id'");page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);native_hold=False;r,rows=held_native.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));page.wait_for_timeout(300);assert paid()==before;assert page.evaluate('nativeSelections')==[['de','asr','']]
+          # Primary already selected but not previously verified: native reload
+          # obtains fresh primary, then second track, with one final restore.
+          prepare('fixture12',True);before=paid();mode.press('End');active();assert paid()==before+1;assert page.evaluate('nativeSelections')==[['reload'],['de','asr',''],['de-DE','','original-native-option']];assert page.evaluate('v.paused&&Math.abs(v.currentTime-1.2)<.04');mode.press('Home')
+          # A user intentionally selecting their own original native option
+          # during a delayed auto request must never be overwritten by restore.
+          prepare('fixture13');before=paid();native_hold=True;mode.press('End')
+          for _ in range(100):
+            if held_native:break
+            page.wait_for_timeout(40)
+          assert held_native;page.evaluate("p.setOption('captions','track',{languageCode:'de-DE',kind:'',vss_id:'.de-DE',id:'user-chosen'})");page.wait_for_timeout(200);native_hold=False;r,rows=held_native.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('support: track_empty')||document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=12000);assert paid()==before;assert page.evaluate("p.getOption('captions','track').id")=='user-chosen'
+          print('PASS native 200-empty fallback -> authenticated player acquisition, exact restoration, no paid on empty/changed audio',flush=True)
+        if native_only:
+          native_regressions();assert not errors,errors;raise SystemExit(0)
         def review_regressions():
           global hold_merge
           # Request/response provenance, including same-language track switch.
@@ -204,6 +251,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         # between paid batches, even when no advertised track was eligible.
         mode.press('Home');page.evaluate("history.pushState({},'', '/watch?v=fixture6');document.dispatchEvent(new Event('yt-navigate-finish'));p.getAudioTrack=()=>({id:audio+'.1',languageCode:audio});audio='de';const original=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=original();r.captions.playerCaptionsTracklistRenderer.captionTracks=[];return r};fetch('/api/timedtext?v=fixture6&lang=de&fmt=json3')");page.wait_for_timeout(600);before=paid();mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Choose two tracks')");worker.evaluate('nativeDelay=1600');page.get_by_role('combobox',name='Supporting track').press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge 1/3')");page.evaluate("audio='en'");page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);page.wait_for_timeout(1800);assert paid()==before+1
         review_regressions()
+        native_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()
