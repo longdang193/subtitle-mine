@@ -139,10 +139,10 @@ test('late older observed response cannot replace newer cached native caption',a
 test('1802 primary cues with 629 ambiguous alignments and 450 equivalent split cues are automatic-first',()=>{
  const primary=[],support=[];let t=0;
  for(let i=0;i<629;i++,t+=4){primary.push(row(t,t+1,`A fictional line ${i}.`),row(t+1,t+2,'Continue now.'));support.push(row(t,t+2,'Different unaligned text with more words.'))}
- for(let i=0;i<450;i++,t+=4){primary.push(row(t,t+2,'We stay here today.'));support.push(row(t,t+1,'we stay'),row(t+1,t+2,'here today.'))}
+ for(let i=0;i<450;i++,t+=4){primary.push(row(t,t+2,'We stay here today.'));support.push(row(t,t+1,'We stay'),row(t+1,t+2,'here today.'))}
  for(let i=0;i<94;i++,t+=4){primary.push(row(t,t+1,'Wir sehen uns am Nordtor.'));support.push(row(t,t+1,'Wir sehen uns am Osttor.'))}
  const p=M.plan(primary,support),batches=M.batches(p.rows);assert.equal(p.rows.length,1802);assert.equal(p.rows.filter(r=>r.review).length,0);assert.equal(batches.length,12);assert.equal(batches.flat().length,94);
- for(const batch of batches)assert.ok(M.apply(p.rows,batch.map(x=>({id:x.id,decision:'primary',text:x.primary})),batch));assert.equal(p.rows.filter(r=>r.review).length,0);assert.deepEqual(M.materialize(p.rows),primary);
+ for(const batch of batches)assert.ok(M.apply(p.rows,batch.map(x=>({id:x.id,decision:'primary',text:x.primary})),batch));assert.equal(p.rows.filter(r=>r.review).length,94);assert.deepEqual(M.materialize(p.rows),primary);
 });
 test('connected split groups retain original and do not duplicate or attribute ambiguous support',()=>{
  const a=[row(1,2,'Wir bleiben'),row(2,3,'hier und gehen.'),row(3,4,'Weiter ins Tal.')];
@@ -153,4 +153,38 @@ test('connected split groups retain original and do not duplicate or attribute a
 
 test('an overwide supporting cue stops bounded alignment and retains every primary without queue or failure',()=>{
  const a=Array.from({length:100},(_,i)=>row(i,i+1,`Primary ${i}.`)),b=[row(0,100,'A single wide cue.')];const p=M.plan(a,b);assert.equal(p.align.confident,false);assert.deepEqual(M.materialize(p.rows),a);assert.equal(M.batches(p.rows).length,0);assert.ok(p.rows.every(r=>!r.review));
+});
+
+test('meaning-changing case and punctuation remain model-eligible and optional under every source decision',()=>{
+ const pairs=[
+  ['Wir essen Oma.','Wir essen, Oma.'],
+  ['Wir sehen sie morgen.','Wir sehen Sie morgen.'],
+  ['Wir fahren zum Nordtor.','Wir fahren zum Osttor.'],
+  ['Let us eat Grandma.','Let us eat, Grandma.'],
+  ['Ready?','Ready!'],
+  ['Temperatur −5 Grad.','Temperatur 5 Grad.']
+ ];
+ for(const [a,b] of pairs)for(const reviewAll of [false,true])for(const decision of ['primary','support','review']){
+   const p=M.plan([row(1,3,a)],[row(1,3,b)]),batch=M.batches(p.rows,reviewAll)[0];
+   assert.ok(batch, a+' / '+b);assert.equal(batch.length,1);
+   assert.ok(M.apply(p.rows,[{id:0,decision,text:decision==='support'?b:a}],batch));
+   assert.deepEqual(M.materialize(p.rows),[row(1,3,a)]);
+   assert.ok(p.rows[0].review);assert.ok(M.actionableReview(p.rows[0]));assert.equal(p.rows[0].support,b);
+ }
+ const single=M.plan([row(1,3,'Wir essen Oma.')],[]),batch=M.batches(single.rows,true)[0];
+ assert.ok(M.apply(single.rows,[{id:0,decision:'corrected',text:'Wir essen, Oma.'}],batch));
+ assert.ok(M.actionableReview(single.rows[0]));assert.equal(single.rows[0].text,'Wir essen Oma.');
+});
+
+test('split-equivalence preserves meaningful punctuation and case, skipping only true NFC/whitespace matches',()=>{
+ const p=M.plan([row(1,3,'Wir sehen sie morgen.')],[row(1,2,'Wir sehen'),row(2,3,'Sie morgen.')]);
+ const batch=M.batches(p.rows)[0];assert.equal(batch[0].support,'Wir sehen Sie morgen.');
+ assert.ok(M.apply(p.rows,[{id:0,decision:'primary',text:batch[0].primary}],batch));assert.ok(M.actionableReview(p.rows[0]));
+ const split=M.plan([row(1,2,'Wir sehen'),row(2,3,'sie morgen.')],[row(1,3,'Wir sehen Sie morgen.')]);
+ assert.deepEqual(M.batches(split.rows).flat().map(x=>x.support),['Sie morgen.']);
+ const exact=M.plan([row(1,3,'Café heute.')],[row(1,2,'Cafe\u0301'),row(2,3,'heute.')]);
+ assert.equal(M.batches(exact.rows).length,0);
+ const explicit=M.batches(exact.rows,true)[0];
+ assert.ok(M.apply(exact.rows,[{id:0,decision:'support',text:explicit[0].support}],explicit));
+ assert.equal(exact.rows[0].review,undefined);assert.equal(exact.rows[0].text,'Café heute.');
 });

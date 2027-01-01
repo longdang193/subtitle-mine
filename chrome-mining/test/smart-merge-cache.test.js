@@ -36,3 +36,23 @@ test('legacy 629 non-actionable reviews migrate under the same cache key, preser
  assert.equal((await c.put(id(1),fp,entry,'0')).status,'ok');const retrieved=await c.get(id(1),fp,'de');assert.equal(retrieved.status,'ok');assert.equal(retrieved.entry.result.rows.filter(r=>r.review&&!r.review.resolved).length,0);assert.equal(s.peek().entries[0].result.rows.filter(r=>r.review).length,1);
  const decoded=C.decode(retrieved.entry.result,{key:id(1),fingerprint:fp});assert.equal(decoded.rows.at(-1).review.resolved,true);assert.equal(decoded.rows.at(-1).text,'Manually saved.');assert.equal(M.materialize(decoded.rows).length,630);assert.deepEqual(retrieved.entry.result.rows.map(({review,...r})=>r),entry.rows.map(({review,...r})=>r));
 });
+
+test('cache migration retains meaningful punctuation, case and AI-rejected source alternatives',async()=>{
+ const now=1000,s=fake(),c=C.create(s,()=>now),entry=result();
+ const pairs=[
+  ['Wir essen Oma.','Wir essen, Oma.','Choose the source or edit after listening.'],
+  ['Wir sehen sie morgen.','Wir sehen Sie morgen.','Choose the source or edit after listening.'],
+  ['Wir fahren zum Nordtor.','Wir fahren zum Osttor.','Sources differ in meaning; original retained.'],
+  ['Café heute.','Cafe\u0301 heute.','Choose the source or edit after listening.']
+ ];
+ entry.rows=pairs.map(([a,b,reason],i)=>({id:i,...row(i*2+1,i*2+2,a),review:{primary:{text:a,words:null},support:b,proposal:reason.startsWith('Sources differ')?a:b,reason,resolved:false}}));
+ assert.equal((await c.put(id(2),fp,entry,'0')).status,'ok');
+ const loaded=await c.get(id(2),fp,'de');assert.equal(loaded.status,'ok');
+ for(const stored of [loaded.entry.result,s.peek().entries[0].result]){
+   assert.deepEqual(stored.rows.slice(0,3).map(r=>r.review.support),pairs.slice(0,3).map(x=>x[1]));assert.equal(stored.rows[3].review,null);
+ }
+ const decoded=C.decode(loaded.entry.result,{key:id(2),fingerprint:fp});
+ assert.deepEqual(M.materialize(decoded.rows).map(r=>r.text),pairs.map(x=>x[0]));
+ assert.equal(decoded.rows.filter(M.actionableReview).length,3);
+ assert.deepEqual(C.encode(decoded),loaded.entry.result);
+});

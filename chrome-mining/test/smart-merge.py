@@ -29,7 +29,7 @@ def long_review_fixture(asr):
     for i in range(629):
       a.extend([(t,t+1000,f'A fictional line {i}.'),(t+1000,t+2000,'Continue now.')]);b.append((t,t+2000,'Different unaligned text with more words.'));t+=4000
     for i in range(450):
-      a.append((t,t+2000,'We stay here today.'));b.extend([(t,t+1000,'we stay'),(t+1000,t+2000,'here today.')]);t+=4000
+      a.append((t,t+2000,'We stay here today.'));b.extend([(t,t+1000,'We stay'),(t+1000,t+2000,'here today.')]);t+=4000
     for i in range(94):
       a.append((t,t+1000,'Wir sehen uns am Nordtor.'));b.append((t,t+1000,'Wir sehen uns am Osttor.'));t+=4000
     return b if asr else a

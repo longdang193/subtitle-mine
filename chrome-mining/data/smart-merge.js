@@ -126,9 +126,10 @@
   // Preserve signs (including Unicode minus), complete numeric spelling and
   // nearby unit tokens. Do not equate decimal separators or drop percentages.
   const numeric=t=>Array.from(t.normalize('NFKC').replace(/−/gu,'-').matchAll(/(?:[+\-]\s*)?\p{Nd}[\p{Nd}.,:/%+\-]*(?:\s*(?:°\s*[CFK]\b|[%‰]|[\p{L}\p{M}]+))?/gu),m=>m[0].replace(/\s+/gu,'')).join('|');
-  // Group-level equivalence never rewrites the primary. Preserve signs and
-  // numeric units even when normalization strips punctuation.
-  function equivalent(a,b){return norm(a)===norm(b)&&numeric(a)===numeric(b)}
+  // Loose normalized text is useful for alignment, but not equivalence:
+  // case, punctuation, signs and units can change meaning. Only NFC and
+  // whitespace are interchangeable without language/audio evidence.
+  function equivalent(a,b){return a===b||identity(a)===identity(b)}
   const sentencePeriod=t=>identity(t).replace(/(\p{L})\.$/u,'$1');
   function safeAutomatic(primary,support,text){
     if(!primary||!text||numeric(primary)!==numeric(text))return false;
@@ -142,7 +143,7 @@
     let changes=0;for(let i=0;i<a.length;i++){if(a[i]===b[i])continue;if(++changes>2||!oneEdit(a[i],b[i])||/\d/u.test(a[i]+b[i])||protectedWords.test(a[i])||protectedWords.test(b[i]))return false}return true;
   }
   function batches(rows,reviewAll=false,contextLength=0){const out=[];let batch=[],length=0;
-    for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||(!reviewAll&&(!support||primary===support||equivalent(primary,support)&&(r.reason==='split'||!safeAutomatic(primary,support,support)))))continue;
+    for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||(!reviewAll&&(!support||equivalent(primary,support))))continue;
       if(!nativeText(primary,1200)||!nativeText(support,1200))continue;
       const size=primary.length+support.length;if(batch.length>=8||length+size+contextLength>6000){out.push(batch);batch=[];length=0}batch.push({id:r.id,primary,support});length+=size;
     }if(batch.length)out.push(batch);return out;
@@ -162,11 +163,10 @@
     }
     const rowById=new Map(rows.map(r=>[r.id,r]));
     for(const {id,x,proposal,decision} of proposals){const r=rowById.get(id);if(!r)continue;
-      if(decision==='primary')continue;
-      if(decision!=='review'&&proposal&&safeAutomatic(x.primary,x.support,proposal)){r.text=proposal;continue}
+      if(decision!=='primary'&&decision!=='review'&&proposal&&safeAutomatic(x.primary,x.support,proposal)&&!equivalent(x.primary,proposal)){r.text=proposal;continue}
       // Keep the original automatically. Offer a review only if there is a
       // distinct, attributable alternative, not a task to confirm the original.
-      if(proposal&&proposal!==x.primary&&!equivalent(x.primary,proposal)||x.support&&x.primary!==x.support&&!equivalent(x.primary,x.support))r.review={proposal,reason:'Optional: compare the alternative after listening. Original retained.'};
+      if(proposal&&!equivalent(x.primary,proposal)||x.support&&!equivalent(x.primary,x.support))r.review={proposal,reason:'Optional: compare the alternative after listening. Original retained.'};
     }return true;
   }
   // Preserve actual source word-time anchors when a corrected cue permits a
@@ -185,8 +185,8 @@
   function actionableReview(r){
     if(!r.review)return false;if(r.review.resolved)return true;
     const primary=r.primary?.text||r.text;
-    if(r.review.reason==='Sources differ in meaning; original retained.'||r.review.reason?.startsWith('Supporting text spans several primary chunks;')||r.review.reason?.startsWith('Caption exceeds the safe AI text limit'))return false;
-    return [r.support,r.review.proposal].some(t=>t&&t!==primary&&!equivalent(primary,t));
+    if(r.review.reason?.startsWith('Supporting text spans several primary chunks;')||r.review.reason?.startsWith('Caption exceeds the safe AI text limit'))return false;
+    return [r.support,r.review.proposal].some(t=>t&&!equivalent(primary,t));
   }
   function pruneReviews(rows){for(const r of rows)if(r.review&&!actionableReview(r))delete r.review;return rows}
   function materialize(rows){return rows.map(r=>{

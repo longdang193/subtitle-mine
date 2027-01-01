@@ -89,7 +89,9 @@ review metadata is removed locally, preserving every rendered caption and explic
 is needed for this presentation-only migration.
 
 Smart Merge is ready to watch when processing finishes; there is no review queue or review count. Ambiguous split/merged
-cues, equivalent caption groups, input limits and decisions that retain the original are handled automatically. Only distinct
+cues, equivalent caption groups, input limits and decisions that retain the original are handled automatically. Equivalence
+requires matching case and punctuation (apart from NFC and whitespace normalization); distinct attributable alternatives
+remain available even if AI recommends keeping the primary. Only distinct
 attributable alternatives are available through **Change → Context & review options → Compare current caption**, if there is
 an alternative for the displayed caption. Earlier manual edits remain saved. Switch CC mode to **Original** at any time to
 revert. **Replay region** uses the site's existing native seek controller. Exact primary timing survives corrections; compatible one-to-one token changes retain observed word anchors. No audio has been analyzed, so all lexical changes (including one-letter spelling changes), numeric signs/units and uncertain punctuation need listening/review. Only whitespace/NFC and a supported terminal sentence period can be automatically accepted. Missing cues are filled only between nearby corroborating anchors with consistent local timing and no nearby duplicate. If a multilingual player cannot associate caption tracks with its active audio stream, the extension retains Original; only explicit matching-language uploads are offered. The original source tracks are never modified. Site-provided translation of an original track is not represented as a translation of the merged text; Local AI or Online AI, independently enabled, can translate the merged caption. This feature requires an updated canonical AI Tools native bridge implementing `smart_merge_context` and `smart_merge`; older bridges fail safely to Original.
