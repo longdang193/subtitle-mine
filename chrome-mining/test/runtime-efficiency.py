@@ -27,6 +27,11 @@ netflix="""<!doctype html><meta charset=utf-8><style>body{margin:0;background:#1
 <div class=watch-video><video muted src='/fixture.mp4'></video><div class=player-timedtext></div></div>"""
 original={'events':[{'tStartMs':1000,'dDurationMs':4000,'segs':[{'utf8':'Wir lernen heute Deutsch.'}]}]}
 translated={'events':[{'tStartMs':1000,'dDurationMs':4000,'segs':[{'utf8':'We study German today.'}]}]}
+long_text=['Ich sehe','mit vielen Leuten','in neuen Situationen','einen grossen Unterschied','und lerne dabei.']+[f'Deutscher Satz {i}.' for i in range(5,1802)]
+long_trans=['I see','with many people','in new situations','a big difference','and learn from it.']+[f'English match {i}.' for i in range(5,1802)]
+def long_track(texts):
+    return {'events':[{'tStartMs':1000+i*500,'dDurationMs':500,'segs':[{'utf8':t}]} for i,t in enumerate(texts)]}
+
 with tempfile.TemporaryDirectory(prefix='sm-runtime-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(source,ext)
     (ext/'background.js').write_text("""
@@ -34,13 +39,18 @@ with tempfile.TemporaryDirectory(prefix='sm-runtime-') as tmp:
     """,encoding='utf-8')
     (ext/'fixture-counters.js').write_text("""
     (() => {
-      let counts={video:0,ad:0,watchId:0,aligned:0,elements:0};
+      const fresh=()=>({video:0,ad:0,watchId:0,aligned:0,elements:0,timers:0,cleared:0,segmenters:0,normalizations:0});let counts=fresh();
+      const replace=String.prototype.replace;String.prototype.replace=function(pattern,...args){if(pattern?.source===String.raw`\\s+`&&pattern.flags==='gu')counts.normalizations++;return replace.call(this,pattern,...args)};
+      const timer=globalThis.setTimeout,clear=globalThis.clearTimeout,Segmenter=Intl.Segmenter;
+      globalThis.setTimeout=(...args)=>{counts.timers++;return timer(...args)};
+      globalThis.clearTimeout=(...args)=>{counts.cleared++;return clear(...args)};
+      Intl.Segmenter=new Proxy(Segmenter,{construct(target,args){counts.segmenters++;return Reflect.construct(target,args)}});
       for(const [object,name] of [[SubtitleMineStreams,'video'],[SubtitleMineStreams,'ad'],[SubtitleMineSites,'watchId'],[SubtitleMineTranslation,'aligned']]){
         const original=object[name];object[name]=function(...args){counts[name]++;return original.apply(this,args)};
       }
       const create=document.createElement.bind(document);
       document.createElement=function(...args){counts.elements++;return create(...args)};
-      document.addEventListener('sm-bench-reset',()=>{counts={video:0,ad:0,watchId:0,aligned:0,elements:0}});
+      document.addEventListener('sm-bench-reset',()=>{counts=fresh()});
       document.addEventListener('sm-bench-read',()=>{document.documentElement.dataset.bench=JSON.stringify(counts)});
     })();
     """,encoding='utf-8')
@@ -67,7 +77,9 @@ with tempfile.TemporaryDirectory(prefix='sm-runtime-') as tmp:
                         a,b=rng[6:].split('-');a=int(a or 0);b=min(int(b or len(data)-1),len(data)-1)
                         r.fulfill(status=206,content_type='video/mp4',headers={'Accept-Ranges':'bytes','Content-Range':f'bytes {a}-{b}/{len(data)}'},body=data[a:b+1])
                     else:r.fulfill(status=200,content_type='video/mp4',body=data)
-                elif '/api/timedtext?' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps(translated if 'tlang=' in url else original))
+                elif '/api/timedtext?' in url:
+                    body=long_track(long_trans if 'tlang=' in url else long_text) if 'v=benchlong' in url else translated if 'tlang=' in url else original
+                    r.fulfill(status=200,content_type='application/json',body=json.dumps(body))
                 else:r.fulfill(status=404,body='')
             ctx.route('**/*',route)
             page.goto('https://www.youtube.com/watch?v=fixture1')
@@ -99,6 +111,44 @@ with tempfile.TemporaryDirectory(prefix='sm-runtime-') as tmp:
                 const start=performance.now();for(let i=0;i<100;i++)v.dispatchEvent(new Event('timeupdate'));samples.push(performance.now()-start)
               }return samples}''')
             refresh['median100RefreshMs']=round(statistics.median(timings),3)
+            # Repeated player clock events near an identical boundary should
+            # not allocate and cancel an identical timer each time.
+            page.evaluate("document.querySelector('video').currentTime=4.4")
+            page.wait_for_function("!document.querySelector('video').seeking")
+            page.evaluate("document.querySelector('video').play()")
+            page.evaluate(reset)
+            page.evaluate("""()=>{const v=document.querySelector('video');for(let i=0;i<100;i++)v.dispatchEvent(new Event('timeupdate'));}""")
+            boundary=page.evaluate(read)
+            page.evaluate("document.querySelector('video').pause()")
+            # A long sentence rolls through a three-row window; retained
+            # words and earlier translation rows should remain the same nodes.
+            worker.evaluate("chrome.storage.local.set({subtitleMineListening:'sentence'})")
+            page.goto('https://www.youtube.com/watch?v=benchlong')
+            page.wait_for_selector('#subtitle-mine-bar')
+            page.evaluate("fetch('/api/timedtext?v=benchlong&lang=de&fmt=json3')")
+            page.wait_for_function("document.querySelector('video').readyState>=3&&document.querySelector('.sm-line').textContent.includes('Captions ready')")
+            page.evaluate("document.querySelector('video').currentTime=1.05")
+            page.wait_for_function("!document.querySelector('video').seeking&&document.querySelector('.sm-translation-text').textContent==='I see'")
+            page.evaluate("window.firstWord=document.querySelector('.sm-line .sm-word');document.querySelector('video').playbackRate=1")
+            page.evaluate(reset)
+            page.evaluate("document.querySelector('video').play()")
+            page.wait_for_function("document.querySelector('.sm-line').textContent==='mit vielen Leuten'")
+            carried=page.evaluate("firstWord===document.querySelector('.sm-sentence-line .sm-word')")
+            page.wait_for_function("document.querySelector('video').paused&&document.querySelector('.sm-listening-state').textContent.startsWith('Paused after')")
+            panel_counts=page.evaluate(read);panel_counts['firstWordCarried']=carried
+            assert page.locator('.sm-sentence-line,.sm-line').all_text_contents()==long_text[2:5]
+            assert page.locator('.sm-sentence-translation-text,.sm-translation-text').all_text_contents()==long_trans[2:5]
+            # Search only cached site translations of a full 1802-row track.
+            page.get_by_role('button',name='Toggle transcript',exact=True).click()
+            query=page.get_by_role('searchbox',name='Search transcript')
+            query.fill('English match')
+            page.wait_for_function("document.querySelector('.sm-tr-paging').textContent.includes('/ 1797')")
+            page.evaluate(reset)
+            for i in range(1500,1505):
+                query.fill(f'English match {i}.')
+                assert page.locator('.sm-tr-translation').inner_text()==f'English match {i}.'
+            search_counts=page.evaluate(read)
+            worker.evaluate("chrome.storage.local.set({subtitleMineListening:'off'})")
             worker.evaluate("chrome.storage.local.set({subtitleMineTranslation:{mode:'off',target:'en',source:''}})")
             page.goto('https://www.netflix.com/watch/81234567')
             page.wait_for_selector('#subtitle-mine-bar')
@@ -119,11 +169,15 @@ with tempfile.TemporaryDirectory(prefix='sm-runtime-') as tmp:
             growing['focusRetained']=page.evaluate('document.activeElement===firstWord')
             assert 'Neuer Satz Nummer 45.' in sidebar.inner_text()
             assert not errors,errors
-            print(json.dumps({'unrelatedMessages':unrelated,'stableRefresh':refresh,'liveHistory':growing},indent=2))
+            print(json.dumps({'unrelatedMessages':unrelated,'stableRefresh':refresh,'liveHistory':growing,'boundaryRefresh':boundary,'sentenceTransitions':panel_counts,'translationSearch':search_counts},indent=2))
             if not args.baseline:
                 assert unrelated['video']==0 and unrelated['ad']==0 and unrelated['watchId']==0,unrelated
                 assert refresh['video']<=105 and refresh['ad']<=105 and refresh['watchId']==0 and refresh['aligned']==0,refresh
                 assert refresh['translationMutations']==0,refresh
+                assert boundary['timers']<=5 and boundary['cleared']<=5,boundary
+                assert growing['segmenters']<=3,growing
+                assert panel_counts['firstWordCarried'] and panel_counts['elements']<50,panel_counts
+                assert search_counts['normalizations']<50,search_counts
                 assert growing['firstRowRetained'] and growing['focusRetained'] and growing['elements']<1000,growing
                 # Exercise the bounded history past its limit: do not retain
                 # or permit mining the original row after it ages out.

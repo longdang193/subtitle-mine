@@ -71,3 +71,25 @@ test('online batch prioritizes missing visible earlier fragments inside existing
   const result=SubtitleMineTranslation.batch(current,0,()=>false,huge);
   assert.equal(result.length,3);assert.equal(result.join('').length,6000);
 });
+
+
+test('site alignment cache shares identical intervals, misses and replacements without retaining whole tracks',()=>{
+  let reads=0;
+  const rows=[{start:0,end:3,get text(){reads++;return 'Good   morning.'}}];
+  assert.equal(T.aligned(rows,{start:1,end:2}),'Good morning.');
+  const before=reads;
+  for(let i=0;i<100;i++)assert.equal(T.aligned(rows,{start:1,end:2}),'Good morning.');
+  assert.equal(reads,before);
+  assert.equal(T.aligned(rows,{start:4,end:5}),'');
+  assert.equal(T.aligned([{start:0,end:3,text:'New caption'}],{start:1,end:2}),'New caption');
+  // Unique intervals above the bounded entry limit evict the first result.
+  for(let i=0;i<4097;i++)T.aligned(rows,{start:4+i,end:5+i});
+  assert.equal(T.aligned(rows,{start:1,end:2}),'Good morning.');
+  assert.ok(reads>before);
+  const large=[{start:0,end:1000,get text(){reads++;return 'x'.repeat(3999)}}];
+  T.aligned(large,{start:1,end:2});const bigBefore=reads;
+  for(let i=2;i<140;i++)T.aligned(large,{start:i,end:i+1});
+  const afterFill=reads;assert.ok(afterFill>bigBefore);
+  assert.equal(T.aligned(large,{start:1,end:2}).length,3999);
+  assert.ok(reads>afterFill);
+});

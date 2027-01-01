@@ -124,8 +124,8 @@
         if(!['auto','local'].includes(next.mode)||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
         lastAlignment=null;
         if(!['auto','site'].includes(next.mode))nativeCache=null;
+        prefs=next;
       }
-      prefs=next;
       if(controls){
         mode.box.value=prefs.mode;target.box.value=prefs.target;source.box.value=prefs.source;
         for(const c of [mode,target,source])c.box.disabled=!ready;

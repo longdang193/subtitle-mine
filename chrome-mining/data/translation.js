@@ -59,12 +59,23 @@
     }
     return rows;
   }
+  // Parsed site tracks are immutable and replaced as a unit. Cache interval
+  // alignments once for the subtitle, sentence panel and transcript search.
+  // The track owns a weakly referenced, bounded FIFO; large translations
+  // cannot accumulate an extra episode-sized copy on repeated searches.
   const endIndex=new WeakMap();
+  const alignmentLimit=4096, alignmentCharacters=512*1024;
   function aligned(rows,cue){
     if(!cue||!Number.isFinite(cue.start)||!Number.isFinite(cue.end)||cue.end<=cue.start||!rows?.length)return '';
     // Search near the cue by start time; caption parsers provide ordered rows.
-    let ends=endIndex.get(rows);
-    if(!ends){let last=-Infinity;ends=rows.map(row=>last=Math.max(last,row.end));endIndex.set(rows,ends)}
+    let index=endIndex.get(rows);
+    if(!index){
+      let last=-Infinity;
+      index={ends:rows.map(row=>last=Math.max(last,row.end)),values:new Map(),characters:0};
+      endIndex.set(rows,index);
+    }
+    const {ends,values}=index,key=cue.start+':'+cue.end;
+    if(values.has(key))return values.get(key);
     let lo=0,hi=rows.length;
     while(lo<hi){const mid=(lo+hi)>>1;if(ends[mid]<=cue.start)lo=mid+1;else hi=mid}
     const first=lo;
@@ -76,8 +87,12 @@
       coverage+=overlap;const text=row.text.replace(/\s+/gu,' ').trim();
       if(text&&parts.at(-1)!==text)parts.push(text);
     }
-    const result=parts.join(' ');
-    return coverage>=duration*.25&&result.length<=4000?result:'';
+    const result=parts.join(' '),value=coverage>=duration*.25&&result.length<=4000?result:'';
+    while(values.size>=alignmentLimit||index.characters+value.length>alignmentCharacters){
+      const oldest=values.keys().next().value;index.characters-=values.get(oldest).length;values.delete(oldest);
+    }
+    values.set(key,value);index.characters+=value.length;
+    return value;
   }
   // One translator object per tab/pair and an in-memory bounded LRU. The
   // caller serializes work so fast playback never queues an entire episode.

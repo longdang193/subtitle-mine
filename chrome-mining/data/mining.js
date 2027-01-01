@@ -10,9 +10,17 @@
       p.end > p.start && p.end <= p.sentence.length && p.sentence.slice(p.start,p.end) === p.expression &&
       !/[\uDC00-\uDFFF]/u.test(p.sentence[p.start]) && !/[\uD800-\uDBFF]/u.test(p.sentence[p.end-1]);
   }
+  // Segmenter instances are immutable and can be shared across successive
+  // captions. Bound the cache even when a website supplies odd locale tags.
+  const segmenters=new Map();
   function segmenter(lang, granularity) {
-    try { return new Intl.Segmenter(lang || undefined, {granularity}); }
-    catch { return new Intl.Segmenter(undefined, {granularity}); }
+    const key=granularity+':'+(lang||'');
+    let value=segmenters.get(key);
+    if(value)return value;
+    try { value=new Intl.Segmenter(lang || undefined, {granularity}); }
+    catch { value=new Intl.Segmenter(undefined, {granularity}); }
+    if(segmenters.size>=16)segmenters.delete(segmenters.keys().next().value);
+    segmenters.set(key,value);return value;
   }
   // Groups only contiguous actual captions. Preserve each displayed cue's position
   // in the joined source, including repeated identical words. A gap or missing
