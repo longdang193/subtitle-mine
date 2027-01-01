@@ -84,3 +84,14 @@ test('smart merge requires a current video-scoped native fingerprint session and
  assert.equal(await h.send({...context,payload:{type:'smart_merge_end'}}),'ok');assert.equal(await h.send(batch),'invalid_context');assert.equal(h.calls.length,2);
  assert.equal(await h.send(context,{...sender,tab:{id:42,url:origin+'/watch?v=other'}}),'invalid_context');
 });
+
+
+test('durable cache reads require a fresh exact native receipt; local operations never reach the provider',async()=>{
+ const h=harness(),token='cached-smart-merge',watchUrl=origin+'/watch?v=fixture1',fingerprint='a'.repeat(32),key='1'.repeat(64);
+ const request={watchUrl,smartMergeSession:token,payload:{type:'smart_merge_cache_get',key,fingerprint,lang:'de'}};
+ assert.equal(await h.send(request),'invalid_context');assert.equal(h.calls.length,0);
+ assert.equal(await h.send({...request,payload:{type:'smart_merge_context'}}),'ok');assert.equal(h.calls.length,1);
+ assert.equal(await h.send({...request,payload:{...request.payload,fingerprint:'b'.repeat(32)}}),'invalid_context');
+ assert.equal(await h.send(request),'miss');assert.equal(h.calls.length,1);
+ assert.equal(await h.send({...request,payload:{type:'smart_merge_cache_get',key:'not-a-digest',fingerprint,lang:'de'}}),'invalid');assert.equal(h.calls.length,1);
+});

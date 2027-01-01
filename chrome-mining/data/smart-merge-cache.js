@@ -1,0 +1,95 @@
+// Versioned local Smart Merge result cache. Only resulting cues + the small
+// unresolved/reviewed plan are retained, never raw tracks, filenames, URLs,
+// provider configuration, title/glossary or credentials.
+(() => {
+  const M=SubtitleMineSmartMerge,storageKey='subtitleMineSmartMergeCacheV1',version=1,ttl=30*24*60*60*1000,maxEntries=6,maxBytes=3*1024*1024,maxRows=40000;
+  const fingerprint=x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x),key=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x),token=x=>typeof x==='string'&&/^(?:0|[a-z0-9-]{8,100})$/i.test(x);
+  const bytes=x=>new TextEncoder().encode(JSON.stringify(x)).length;
+  const plain=(x,fields)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===fields.length&&fields.every(f=>Object.hasOwn(x,f));
+  const time=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=7*24*3600;
+  const text=(x,max=4000)=>M.nativeText(x,max)&&!!x.trim();
+  function words(value){
+    if(value===null)return null;if(!Array.isArray(value)||!value.length||value.length>4000)return undefined;
+    let last=-Infinity;for(const w of value){if(!plain(w,['text','time'])||!text(w.text)||!time(w.time)||w.time<last)return undefined;last=w.time}
+    return value;
+  }
+  function copyWords(value){if(value==null||Array.isArray(value)&&!value.length)return null;if(!Array.isArray(value)||value.length>4000)return undefined;const mapped=value.map(w=>({text:w?.text,time:w?.time}));return words(mapped)===undefined?undefined:mapped}
+  function encode(saved){
+    if(!saved||!key(saved.key)||!fingerprint(saved.fingerprint)||!M.supported.has(saved.lang)||!Array.isArray(saved.rows)||!saved.rows.length||saved.rows.length>maxRows||saved.limited)return null;
+    const rows=[];for(const r of saved.rows){
+      const rendered=M.materialize([r])[0];if(!rendered)return null;
+      const timed=copyWords(rendered.words),originalTimed=r.review&&r.primary?copyWords(r.primary.words):null;if(timed===undefined||originalTimed===undefined)return null;
+      const review=r.review?{primary:r.primary?{text:r.primary.text,words:originalTimed}:null,support:r.support||'',proposal:r.review.proposal||'',reason:r.review.reason||'',resolved:!!r.review.resolved}:null;
+      rows.push({id:r.id,start:rendered.start,end:rendered.end,text:rendered.text,words:timed,review});
+    }
+    const result={lang:saved.lang,lowConfidence:!!saved.lowConfidence,rows};return validResult(result)?result:null;
+  }
+  function validResult(result){
+    if(!plain(result,['lang','lowConfidence','rows'])||!M.supported.has(result.lang)||typeof result.lowConfidence!=='boolean'||!Array.isArray(result.rows)||!result.rows.length||result.rows.length>maxRows)return false;
+    let last=-Infinity,chars=0;const ids=new Set();
+    for(const r of result.rows){
+      if(!plain(r,['id','start','end','text','words','review'])||!Number.isInteger(r.id)||r.id<0||r.id>=40000||ids.has(r.id)||!time(r.start)||!time(r.end)||r.start<last||r.end<=r.start||!text(r.text)||words(r.words)===undefined)return false;
+      last=r.start;ids.add(r.id);chars+=r.text.length;
+      const v=r.review;if(v!==null){
+        if(!plain(v,['primary','support','proposal','reason','resolved'])||typeof v.resolved!=='boolean'||!M.nativeText(v.support,4000)||!M.nativeText(v.proposal,1200)||!M.nativeText(v.reason,300)||v.primary!==null&&(!plain(v.primary,['text','words'])||!text(v.primary.text)||words(v.primary.words)===undefined))return false;
+        if(!v.resolved&&(!v.primary||r.text!==v.primary.text))return false;
+        chars+=v.support.length+v.proposal.length+(v.primary?.text.length||0);
+      }
+      if(chars>2*1024*1024)return false;
+    }return true;
+  }
+  function decode(result,meta){
+    if(!validResult(result))return null;
+    const rows=result.rows.map(r=>{
+      const rendered={start:r.start,end:r.end,text:r.text,...(r.words?{words:r.words}:{})},v=r.review;
+      if(!v)return {id:r.id,start:r.start,end:r.end,text:r.text,primary:rendered,support:'',reason:''};
+      const primary=v.primary?{start:r.start,end:r.end,text:v.primary.text,...(v.primary.words?{words:v.primary.words}:{})}:null;
+      // For reviewed edited cues, retain the original review evidence and the
+      // exact rendered timing/word anchors. A further manual edit remaps from
+      // the original source, not from already changed text.
+      return {id:r.id,start:r.start,end:r.end,text:r.text,primary,support:v.support,reason:'',review:{proposal:v.proposal,reason:v.reason,resolved:v.resolved}};
+    });
+    const saved={...meta,rows,lang:result.lang,limited:false,lowConfidence:result.lowConfidence};saved.characters=rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0),0);saved.notCached=false;return saved;
+  }
+  function validEntry(e,now){return plain(e,['key','fingerprint','created','used','result'])&&key(e.key)&&fingerprint(e.fingerprint)&&Number.isFinite(e.created)&&Number.isFinite(e.used)&&e.created>=0&&e.created<=now+60000&&e.used>=e.created&&e.used<=now+60000&&now-e.created<=ttl&&validResult(e.result)}
+  function empty(clearToken='0'){return {version,clearToken,entries:[]}}
+  function sanitize(value,now){
+    if(!plain(value,['version','clearToken','entries'])||value.version!==version||!token(value.clearToken)||!Array.isArray(value.entries))return empty();
+    const entries=[],seen=new Set();for(const e of value.entries.slice(0,maxEntries*2))if(validEntry(e,now)&&!seen.has(e.key)){entries.push(e);seen.add(e.key)}
+    entries.sort((a,b)=>b.used-a.used);entries.length=Math.min(entries.length,maxEntries);const result={version,clearToken:value.clearToken,entries};while(entries.length&&bytes(result)>maxBytes)entries.pop();return result;
+  }
+  function create(storage,now=()=>Date.now(),makeToken=()=>crypto.randomUUID()){
+    // A single extension service-worker queue prevents concurrent tabs from
+    // overwriting each other's bounded bucket. Failures never affect playback.
+    let queue=Promise.resolve();function task(fn){const run=queue.then(fn,fn);queue=run.catch(()=>{});return run.catch(()=>({status:'cache_unavailable'}))}
+    async function read(){const values=await storage.get(storageKey);return sanitize(values?.[storageKey],now())}
+    async function write(bucket,requiredKey=null){
+      if(typeof storage.getBytesInUse!=='function')return false;
+      const total=await storage.getBytesInUse(null),old=await storage.getBytesInUse(storageKey),quota=Number(storage.QUOTA_BYTES)||5*1024*1024;
+      if(!Number.isFinite(total)||!Number.isFinite(old)||total<old)return false;
+      const budget=Math.min(maxBytes,Math.max(0,quota-(total-old)-64*1024));
+      while(bucket.entries.length&&bytes(bucket)+storageKey.length>budget)bucket.entries.pop();
+      if(requiredKey&&!bucket.entries.some(e=>e.key===requiredKey)||bytes(bucket)+storageKey.length>budget)return false;
+      await storage.set({[storageKey]:bucket});return true;
+    }
+    function get(id,fp,lang){return task(async()=>{
+      if(!key(id)||!fingerprint(fp)||!M.supported.has(lang))return {status:'invalid'};
+      const bucket=await read(),found=bucket.entries.find(e=>e.key===id&&e.fingerprint===fp&&e.result.lang===lang);
+      if(found){found.used=Math.max(found.created,now());bucket.entries.sort((a,b)=>b.used-a.used)}
+      // An LRU update is optional. Still return a valid result on a read-only
+      // or quota-constrained store. No persistent data is necessary to play.
+      try{await write(bucket)}catch{}
+      return found?{status:'ok',entry:found,clearToken:bucket.clearToken}:{status:'miss',clearToken:bucket.clearToken};
+    })}
+    function put(id,fp,result,clearToken){return task(async()=>{
+      if(!key(id)||!fingerprint(fp)||!token(clearToken)||!validResult(result))return {status:'invalid'};
+      const bucket=await read();if(bucket.clearToken!==clearToken)return {status:'cache_cleared'};
+      const old=bucket.entries.find(e=>e.key===id&&e.fingerprint===fp),stamp=now();bucket.entries=bucket.entries.filter(e=>e.key!==id);
+      bucket.entries.unshift({key:id,fingerprint:fp,created:old?.created??stamp,used:stamp,result});bucket.entries.length=Math.min(bucket.entries.length,maxEntries);
+      return await write(bucket,id)?{status:'ok'}:{status:'cache_unavailable'};
+    })}
+    function clear(){return task(async()=>{const bucket=empty(makeToken());if(!token(bucket.clearToken))return {status:'cache_unavailable'};await storage.set({[storageKey]:bucket});return {status:'ok',clearToken:bucket.clearToken}})}
+    return {get,put,clear};
+  }
+  globalThis.SubtitleMineSmartMergeCache={storageKey,version,ttl,maxEntries,maxBytes,encode,decode,validResult,create,key,fingerprint,token};
+})();

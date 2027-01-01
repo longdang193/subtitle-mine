@@ -1,4 +1,5 @@
-importScripts('data/mining.js','data/sites.js','data/translation.js','data/smart-merge.js');
+importScripts('data/mining.js','data/sites.js','data/translation.js','data/smart-merge.js','data/smart-merge-cache.js');
+const durableMerge=SubtitleMineSmartMergeCache.create(chrome.storage.local);
 const mergeSessions=new Map();
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   // The original document URL may precede a History API navigation. Trust
@@ -19,6 +20,17 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     // agree with the live SPA video in addition to the trusted sender origin.
     if(sender.tab.url&&SubtitleMineSites.watchId(sender.tab.url)!==videoId){reply({status:'invalid_context'});return}
     if(payload?.type==='smart_merge_end'&&Object.keys(payload).length===1){if(mergeSessions.get(key)?.token===token)mergeSessions.delete(key);reply({status:'ok'});return}
+    // These local-only operations never contact the native host or provider.
+    // Reads require the fresh effective model receipt for the active video.
+    // Result/review writes and clear are from our trusted content script; the
+    // clear token prevents an older async run from resurrecting deleted data.
+    if(payload?.type==='smart_merge_cache_get'&&Object.keys(payload).length===4){
+      const session=mergeSessions.get(key);
+      if(!session||session.token!==token||session.videoId!==videoId||session.fingerprint!==payload.fingerprint){reply({status:'invalid_context'});return}
+      durableMerge.get(payload.key,payload.fingerprint,payload.lang).then(reply);return true;
+    }
+    if(payload?.type==='smart_merge_cache_put'&&Object.keys(payload).length===5){durableMerge.put(payload.key,payload.fingerprint,payload.result,payload.clearToken).then(reply);return true}
+    if(payload?.type==='smart_merge_cache_clear'&&Object.keys(payload).length===1){durableMerge.clear().then(reply);return true}
     if(!SubtitleMineSmartMerge.validNative(payload)){reply({status:'invalid'});return}
     if(payload.type==='smart_merge_context'){
       const session={token,videoId,fingerprint:null};if(mergeSessions.size>=32)mergeSessions.delete(mergeSessions.keys().next().value);mergeSessions.set(key,session);

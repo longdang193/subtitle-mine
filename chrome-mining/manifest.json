@@ -62,6 +62,7 @@
         "data/translation-ui.js",
         "data/transcript-ui.js",
         "data/smart-merge.js",
+        "data/smart-merge-cache.js",
         "data/smart-merge-ui.js",
         "content.js"
       ],
