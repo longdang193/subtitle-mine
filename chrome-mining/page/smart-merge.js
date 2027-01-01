@@ -134,16 +134,20 @@
     }
     if(!restoredOK)throw Error('track_empty');return result;
   }
-  let session=null,watchTimer=null;const jobs=new Map();
-  // Exact advertised bindings stay inside MAIN; expose only an ephemeral
-  // revision counter. Unknown changes (including signed URL rotations) do
-  // not prove unchanged bytes, so never authorize an in-flight result.
+  let session=null,watchTimer=null,bindingMemo=null,bindingSequence=0;const jobs=new Map();
+  // Exact advertised bindings stay inside MAIN; expose only ephemeral
+  // revisions. Keep one bounded (<=100 tracks) current-video memo across
+  // consent/Retry/continuation sessions. A counter reset per session would
+  // falsely identify revision B as revision A after starting a new window.
+  // Never reuse across a different video, active audio, player or media.
   function syncBindings(context){
-    const previous=session.bindings,next=new Map();
+    const same=bindingMemo&&bindingMemo.videoId===context.videoId&&bindingMemo.audioKey===context.audioKey&&bindingMemo.audioVerified===context.audioVerified&&bindingMemo.player===context.player&&bindingMemo.media===context.media;
+    const previous=same?bindingMemo.bindings:new Map(),next=new Map();
     for(const t of context.tracks){
       const binding=trackBinding(new URL(t.url)),old=previous.get(t.key);
-      next.set(t.key,old?.binding===binding?old:{binding,revision:String(++session.revision)});
+      next.set(t.key,old?.binding===binding?old:{binding,revision:String(++bindingSequence)});
     }
+    bindingMemo={videoId:context.videoId,audioKey:context.audioKey,audioVerified:context.audioVerified,player:context.player,media:context.media,bindings:next};
     session.bindings=next;
     return [...session.fetched].every(([key,revision])=>next.get(key)?.revision===revision);
   }
@@ -166,8 +170,8 @@
     if(d.dualsub==='smart-merge-cancel'){if(session?.session===d.session)stop();return}
     if(d.videoId!==id())return;
     if(d.dualsub==='smart-merge-catalog'){
-      const context=playerContext(d.fallback);syncObserved(context);if(!context){post('smart-merge-catalog-result',d,{status:'unavailable'});return}
-      if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey,audioVerified:context.audioVerified,player:context.player,media:context.media,nativeSelection:snapshotSelection(context.player),bindings:new Map(),fetched:new Map(),revision:0}}
+      const context=playerContext(d.fallback);syncObserved(context);if(!context){bindingMemo=null;post('smart-merge-catalog-result',d,{status:'unavailable'});return}
+      if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey,audioVerified:context.audioVerified,player:context.player,media:context.media,nativeSelection:snapshotSelection(context.player),bindings:new Map(),fetched:new Map()}}
       else if(session.audioKey!==context.audioKey||session.audioVerified&&!context.audioVerified||session.player!==context.player||session.media!==context.media){post('smart-merge-invalidated',d);stop();return}
       if(!syncBindings(context)){post('smart-merge-invalidated',d);stop();return}
       monitor();post('smart-merge-catalog-result',d,{status:'ok',audioKey:context.audioKey,audioLanguage:context.audioLanguage,audioVerified:context.audioVerified,language:context.language,title:context.title,associationBlocked:context.associationBlocked,tracks:context.tracks.map(({url,selector,...t})=>({...t,bindingRevision:session.bindings.get(t.key).revision,observed:!!cachedObserved(context,{...t,url})}))});return;
@@ -198,5 +202,5 @@
       post('smart-merge-fetch-result',d,{status:'ok',key:t.key,bindingRevision:revision,text});
     }).catch(error=>{if(session?.session===d.session)post('smart-merge-fetch-result',d,{status:timedOut?'track_timeout':['track_access','track_unavailable','track_too_large','track_empty'].includes(error?.message)?error.message:'track_unavailable'})}).finally(()=>{clearTimeout(timeout);jobs.delete(d.requestId)});
   });
-  document.addEventListener('yt-navigate-finish',()=>{if(!observedContext.startsWith(id()+'|'))syncObserved(null);if(session&&session.videoId!==id()){post('smart-merge-invalidated',session);stop()}});
+  document.addEventListener('yt-navigate-finish',()=>{if(!observedContext.startsWith(id()+'|'))syncObserved(null);if(bindingMemo&&bindingMemo.videoId!==id())bindingMemo=null;if(session&&session.videoId!==id()){post('smart-merge-invalidated',session);stop()}});
 })();
