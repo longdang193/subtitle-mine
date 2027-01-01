@@ -29,6 +29,13 @@ p.seekTo=(seconds,exact)=>{actions.push(['seek',seconds,exact]);v.currentTime=se
 </script>'''
 base_rows=[(1000,2000,'Wir lernen heute.'),(5000,6000,'Ein zweiter Satz.'),(10000,11000,'Ein dritter Satz.'),(12000,13500,'Wir haben viel gelerent.'),(14000,15500,'Wir kommen am Nordtor.'),(16000,17500,'Frau Winterfeld ist hier.')]
 alt_rows=[(1150,2150,'Wir lernen heute.'),(5150,6150,'Ein zweiter Satz.'),(7150,8150,'Bring die Karte mit.'),(10150,11150,'Ein dritter Satz.'),(12150,13650,'Wir haben viel gelernt.'),(14150,15650,'Wir kommen am Osttor.'),(16150,17650,'Frau Winterfels ist hier.')]
+def lifecycle_fixture(asr):
+    # Twenty-four distinct spoken lines, each with a small disagreement.
+    # Repeating the same utterance in a dense window is intentionally
+    # ambiguous under sequence ownership; this fixture tests cancellation,
+    # not ambiguous alignment, so the review plan must contain three batches.
+    phrases=['Der alte Bahnhof wartet','Morgen beginnt das Theater','Unter der Treppe liegt der Schlüssel','Regen bedeckt die Wiesen','Eine Katze beobachtet die Enten','Hinterm Garten wächst eine Birke','Die Kinder packen ihre Bücher','Im Laden klingelt die Kasse','Heute erzählt Oma eine Geschichte','Der Koch schneidet frisches Gemüse','Die Nachbarin pflanzt gelbe Blumen','Das blaue Auto parkt am Fluss','Eine Gruppe wandert durch den Wald','Die Lehrerin erklärt neue Wörter','Am Freitag startet das Konzert','Der Schnee schmilzt auf den Dächern','Der Bäcker verkauft frisches Brot','Auf dem Balkon sitzt ein Vogel','Der Arzt untersucht den Patienten','Das Fenster steht weit offen','Der Kellner bringt die Speisekarte','Im Sommer fahren wir ans Meer','Der Musiker stimmt seine Gitarre','Der Hund bellt vor der Haustür']
+    return [(1000+i*500,1450+i*500,text+' '+('draußen.' if asr else 'drinnen.')) for i,text in enumerate(phrases)]
 def long_review_fixture(asr):
     a,b=[],[];t=1000
     for i in range(629):
@@ -93,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               held_routes.append(r);return
             rows=list(alt_rows if params.get('kind')==['asr'] else base_rows)
             if version and params.get('kind')==['asr']:rows[-1]=(16150,17650,'Frau Winterfels steht hier.')
-            if params.get('v') in (['fixture2'],['fixture5'],['fixture6'],['fixture8']):rows=[(1000+i*500,1450+i*500,'Wir kommen am '+('Osttor.' if params.get('kind')==['asr'] else 'Nordtor.')) for i in range(24)]
+            if params.get('v') in (['fixture2'],['fixture5'],['fixture6'],['fixture8']):rows=lifecycle_fixture(params.get('kind')==['asr'])
             # Exact live failure shape: advertised URL + fmt is HTTP 200
             # empty; player itself adds native context and yields real JSON3.
             if params.get('v') in (['fixture9'],['fixture10'],['fixture11'],['fixture12'],['fixture13'],['fixture14']):
