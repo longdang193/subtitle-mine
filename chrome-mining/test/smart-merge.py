@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
-            if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative']):rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
+            if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof']):rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
             if params.get('v')==['fixtureAuditRevision'] and params.get('revision')==['B']:
               rows[-1]=(16000,17500,'New current original caption.')
             if params.get('v')==['fixtureAuditDelayed'] and params.get('kind')==['asr'] and hold_catalog:
@@ -132,6 +132,15 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           # automatic spend just because the implementation was upgraded.
           page.get_by_role('button',name='Change',exact=True).click();page.locator('.sm-merge-context summary').click();page.get_by_role('button',name='Clear cached smart subtitles').click();page.wait_for_function("document.querySelector('.sm-merge-cache-note').textContent.includes('cleared')");mode.press('Home');seek(8.4);mode.press('End');active();assert paid()==before+2 and 'Rob Hall ' in line.inner_text()
           page.goto('https://www.youtube.com/watch?v=fixtureEvidenceNegative');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidenceNegative&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'leben.' in line.inner_text();mode.press('End');active();assert paid()==before+3 and 'leben.' in line.inner_text() and 'kleben' not in line.inner_text();assert 'Agreed nearby item' not in worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1).context");print('PASS contextual exact support renders corroborated fictional name, rejects ordinary false repeat, bounded neighbor context, prior conservative cache/manual edit retained without request; explicit clear enables new policy',flush=True)
+          # Verified single-audio proof may be lost without changing the coarse
+          # audio key (anonymous sole group becomes explicit, spoken language
+          # still unknown). Pending lexical decisions must not install then.
+          page.goto('https://www.youtube.com/watch?v=fixtureEvidenceProof');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("""()=>{window.proofLost=false;const original=p.getPlayerResponse;p.getAudioTrack=()=>({id:'opaque-audio-id'});p.getAvailableAudioTracks=()=>[];p.getPlayerResponse=()=>{const r=original(),list=r.captions.playerCaptionsTracklistRenderer;list.audioTracks=[proofLost?{audioTrackId:'opaque-audio-id',captionTrackIndices:[0,1]}:{captionTrackIndices:[0,1]}];return r};fetch('/api/timedtext?v=fixtureEvidenceProof&lang=de&fmt=json3')}""");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();worker.evaluate('nativeDelay=900');mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')")
+          for _ in range(50):
+            if paid()==count+1:break
+            page.wait_for_timeout(40)
+          else:raise AssertionError('Expected one in-flight fixture call')
+          page.evaluate('proofLost=true');page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);assert paid()==count+1 and 'Rob Hol ' in line.inner_text();worker.evaluate('nativeDelay=350');print('PASS verified-audio receipt loss with stable coarse audio identity rejects pending lexical result',flush=True)
         if evidence_only:
           evidence_regressions();assert not errors,errors;raise SystemExit(0)
         def source_priority_regressions():
