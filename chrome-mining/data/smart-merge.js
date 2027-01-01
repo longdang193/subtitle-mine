@@ -73,41 +73,47 @@
     const a=clean(primary),b=support?.length?clean(support):[],align=alignment(a,b),out=a.map((r,id)=>({id,primary:r,support:'',reason:'',start:r.start,end:r.end,text:r.text}));
     // Connect overlapping intervals only when matching coverage is plausible.
     // A wide supporting cue must not be copied to each narrower primary cue.
-    let i=0,j=0;const pairs=new Map(),used=new Set();
+    // If the local overlap bound is exhausted, use the primary alone rather
+    // than failing the entire video or performing unbounded comparison work.
+    let i=0,j=0;const groups=[],owner=new Map();
     const adjusted=b.map((r,k)=>{const proven=localOffset(align,r),offset=proven??0;return {...r,sourceIndex:k,locallyAligned:proven!==null,start:r.start+offset,end:r.end+offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+offset}))}:{})}}).sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex);
     const sameText=new Map();for(const r of a){const key=norm(r.text);if(!sameText.has(key))sameText.set(key,[]);sameText.get(key).push(r.start)}
     function nearbyDuplicate(x){const times=sameText.get(norm(x.text))||[];let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<x.start-10)lo=mid+1;else hi=mid}return lo<times.length&&times[lo]<=x.end+10}
     for(const x of adjusted){
       while(i<a.length&&a[i].end<=x.start+.06)i++;
       const hits=[];for(j=i;j<a.length&&a[j].start<x.end-.06;j++){
-        if(j-i>64)throw Error('ambiguous_track');if(Math.min(a[j].end,x.end)-Math.max(a[j].start,x.start)>.08)hits.push(j);
+        if(j-i>64)return {align:{...align,confident:false},rows:out.slice(0,a.length)};if(Math.min(a[j].end,x.end)-Math.max(a[j].start,x.start)>.08)hits.push(j);
       }
-      if(hits.length!==1){if(hits.length){
-        for(const h of hits)used.add(h);
-        const parts=hits.map(h=>a[h].text.match(/\S+/gu)||[]),tokens=x.text.match(/\S+/gu)||[],joined=parts.flat();
-        // If a supporting cue covers several source chunks, an exact token
-        // sequence already agrees. For near-identical equal-length sequences,
-        // partition only at existing primary token boundaries, never timings.
-        if(norm(joined.join(' '))===norm(x.text))continue;
-        let diffs=0;const sameLength=joined.length===tokens.length&&tokens.length&&joined.every((t,k)=>norm(t)===norm(tokens[k])||++diffs<=2);
-        if(sameLength&&Math.abs(a[hits[0]].start-x.start)<=.5&&Math.abs(a[hits.at(-1)].end-x.end)<=.5){
-          let cursor=0;for(let k=0;k<hits.length;k++){const h=hits[k];out[h].support=tokens.slice(cursor,cursor+parts[k].length).join(' ');out[h].reason='split';cursor+=parts[k].length}
-        }else out[hits[0]].review={proposal:'',reason:'Supporting text spans several primary chunks; boundaries are ambiguous. Keep the original or edit after listening.'};
-        continue;
+      if(hits.length){
+        // Connected overlapping components: group split/merged cues before
+        // deciding on alternatives. No supporting cue can be assigned twice.
+        const existing=[...new Set(hits.map(h=>owner.get(h)).filter(Boolean))];
+        const group=existing[0]||{primary:new Set(),support:[],merged:false};
+        if(!existing.length)groups.push(group);
+        for(const other of existing.slice(1)){other.merged=true;group.support.push(...other.support);for(const h of other.primary){group.primary.add(h);owner.set(h,group)}}
+        for(const h of hits){group.primary.add(h);owner.set(h,group)}group.support.push(x);continue;
       }
         // Missing captions require several reliable matching timing anchors and
         // must fit wholly in a genuine gap. Use only a source cue's own time.
         if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&(!a[i-1]||a[i-1].end<=x.start)&&(!a[i]||a[i].start>=x.end)&&
           !(a[i-1]&&x.start-a[i-1].end<.75&&norm(a[i-1].text)===norm(x.text))&&!(a[i]&&a[i].start-x.end<.75&&norm(a[i].text)===norm(x.text)))
           {const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
-        continue;
-      }
-      const h=hits[0];if(!pairs.has(h))pairs.set(h,[]);pairs.get(h).push(x);
     }
-    for(const [h,rows] of pairs){if(used.has(h))continue;
-      const p=a[h],first=rows[0],last=rows.at(-1),coverage=rows.reduce((n,x)=>n+Math.max(0,Math.min(p.end,x.end)-Math.max(p.start,x.start)),0);
-      if(Math.abs(first.start-p.start)>.5||Math.abs(last.end-p.end)>.5||coverage<(p.end-p.start)*.65)continue;
-      const text=rows.map(r=>r.text).join(' ');if(text.length>1200)continue;out[h].support=text;out[h].reason=rows.length>1?'split':'matched';
+    for(const group of groups){
+      if(group.merged||group.primary.size>64||group.support.length>64)continue;
+      const hits=[...group.primary].sort((a,b)=>a-b),rows=group.support.sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex),first=rows[0],last=rows.at(-1),start=a[hits[0]].start,end=a[hits.at(-1)].end;
+      if(Math.abs(first.start-start)>.5||Math.abs(last.end-end)>.5||rows.some((r,i)=>i>0&&r.start<rows[i-1].end-.08))continue;
+      const text=rows.map(r=>r.text).join(' ');if(text.length>1200)continue;
+      if(hits.length===1){const h=hits[0],p=a[h],coverage=rows.reduce((n,x)=>n+Math.max(0,Math.min(p.end,x.end)-Math.max(p.start,x.start)),0);
+        if(coverage<(p.end-p.start)*.65)continue;out[h].support=text;out[h].reason=rows.length>1?'split':'matched';continue;
+      }
+      const parts=hits.map(h=>a[h].text.match(/\S+/gu)||[]),tokens=text.match(/\S+/gu)||[],joined=parts.flat();
+      if(equivalent(joined.join(' '),text))continue;
+      // Only a single wide supporting cue may be partitioned, and then only
+      // if almost all corresponding tokens agree. More complicated alignment
+      // is not an actionable alternative; retain every original automatically.
+      let diffs=0;const sameLength=rows.length===1&&joined.length===tokens.length&&tokens.length&&joined.every((t,k)=>norm(t)===norm(tokens[k])||++diffs<=2);
+      if(sameLength){let cursor=0;for(let k=0;k<hits.length;k++){const h=hits[k];out[h].support=tokens.slice(cursor,cursor+parts[k].length).join(' ');out[h].reason='split';cursor+=parts[k].length}}
     }
     return {align,rows:out.sort((x,y)=>x.start-y.start||x.id-y.id)};
   }
@@ -120,6 +126,10 @@
   // Preserve signs (including Unicode minus), complete numeric spelling and
   // nearby unit tokens. Do not equate decimal separators or drop percentages.
   const numeric=t=>Array.from(t.normalize('NFKC').replace(/−/gu,'-').matchAll(/(?:[+\-]\s*)?\p{Nd}[\p{Nd}.,:/%+\-]*(?:\s*(?:°\s*[CFK]\b|[%‰]|[\p{L}\p{M}]+))?/gu),m=>m[0].replace(/\s+/gu,'')).join('|');
+  // Loose normalized text is useful for alignment, but not equivalence:
+  // case, punctuation, signs and units can change meaning. Only NFC and
+  // whitespace are interchangeable without language/audio evidence.
+  function equivalent(a,b){return a===b||identity(a)===identity(b)}
   const sentencePeriod=t=>identity(t).replace(/(\p{L})\.$/u,'$1');
   function safeAutomatic(primary,support,text){
     if(!primary||!text||numeric(primary)!==numeric(text))return false;
@@ -133,8 +143,8 @@
     let changes=0;for(let i=0;i<a.length;i++){if(a[i]===b[i])continue;if(++changes>2||!oneEdit(a[i],b[i])||/\d/u.test(a[i]+b[i])||protectedWords.test(a[i])||protectedWords.test(b[i]))return false}return true;
   }
   function batches(rows,reviewAll=false,contextLength=0){const out=[];let batch=[],length=0;
-    for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||(!reviewAll&&(!support||primary===support)))continue;
-      if(!nativeText(primary,1200)||!nativeText(support,1200)){r.review??={proposal:'',reason:'Caption exceeds the safe AI text limit or contains unsupported control characters. Keep the original or edit after listening.'};continue}
+    for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||(!reviewAll&&(!support||equivalent(primary,support))))continue;
+      if(!nativeText(primary,1200)||!nativeText(support,1200))continue;
       const size=primary.length+support.length;if(batch.length>=8||length+size+contextLength>6000){out.push(batch);batch=[];length=0}batch.push({id:r.id,primary,support});length+=size;
     }if(batch.length)out.push(batch);return out;
   }
@@ -153,9 +163,10 @@
     }
     const rowById=new Map(rows.map(r=>[r.id,r]));
     for(const {id,x,proposal,decision} of proposals){const r=rowById.get(id);if(!r)continue;
-      if(decision==='primary'){if(x.support&&!safeAutomatic(x.primary,x.support,x.support))r.review={proposal:x.primary,reason:'Sources differ in meaning; original retained.'};continue}
-      if(decision!=='review'&&proposal&&safeAutomatic(x.primary,x.support,proposal)){r.text=proposal;continue}
-      if(x.support&&x.primary!==x.support||proposal&&proposal!==x.primary||decision==='review')r.review={proposal,reason:'Choose the source or edit after listening.'};
+      if(decision!=='primary'&&decision!=='review'&&proposal&&safeAutomatic(x.primary,x.support,proposal)&&!equivalent(x.primary,proposal)){r.text=proposal;continue}
+      // Keep the original automatically. Offer a review only if there is a
+      // distinct, attributable alternative, not a task to confirm the original.
+      if(proposal&&!equivalent(x.primary,proposal)||x.support&&!equivalent(x.primary,x.support))r.review={proposal,reason:'Optional: compare the alternative after listening. Original retained.'};
     }return true;
   }
   // Preserve actual source word-time anchors when a corrected cue permits a
@@ -171,6 +182,13 @@
       words.push({text:text.slice(target[first].index,target[last].index+target[last][0].length),time:word.time});cursor=end;
     }return words;
   }
+  function actionableReview(r){
+    if(!r.review)return false;if(r.review.resolved)return true;
+    const primary=r.primary?.text||r.text;
+    if(r.review.reason?.startsWith('Supporting text spans several primary chunks;')||r.review.reason?.startsWith('Caption exceeds the safe AI text limit'))return false;
+    return [r.support,r.review.proposal].some(t=>t&&!equivalent(primary,t));
+  }
+  function pruneReviews(rows){for(const r of rows)if(r.review&&!actionableReview(r))delete r.review;return rows}
   function materialize(rows){return rows.map(r=>{
     if(r.primary&&r.text===r.primary.text)return r.primary;
     if(r.supportRow&&r.text===r.supportRow.text)return r.supportRow;
@@ -181,5 +199,5 @@
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,apply,materialize,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,apply,materialize,actionableReview,pruneReviews,digest,validNative};
 })();

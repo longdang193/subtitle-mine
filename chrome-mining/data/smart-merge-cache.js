@@ -49,6 +49,7 @@
       // the original source, not from already changed text.
       return {id:r.id,start:r.start,end:r.end,text:r.text,primary,support:v.support,reason:'',review:{proposal:v.proposal,reason:v.reason,resolved:v.resolved}};
     });
+    M.pruneReviews(rows);
     const saved={...meta,rows,lang:result.lang,limited:false,lowConfidence:result.lowConfidence};saved.characters=rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0),0);saved.notCached=false;return saved;
   }
   function validEntry(e,now){return plain(e,['key','fingerprint','created','used','result'])&&key(e.key)&&fingerprint(e.fingerprint)&&Number.isFinite(e.created)&&Number.isFinite(e.used)&&e.created>=0&&e.created<=now+60000&&e.used>=e.created&&e.used<=now+60000&&now-e.created<=ttl&&validResult(e.result)}
@@ -75,7 +76,13 @@
     function get(id,fp,lang){return task(async()=>{
       if(!key(id)||!fingerprint(fp)||!M.supported.has(lang))return {status:'invalid'};
       const bucket=await read(),found=bucket.entries.find(e=>e.key===id&&e.fingerprint===fp&&e.result.lang===lang);
-      if(found){found.used=Math.max(found.created,now());bucket.entries.sort((a,b)=>b.used-a.used)}
+      if(found){
+        // Presentation-only migration of legacy v2 results under the existing
+        // verified source/config key: drop non-actionable review metadata,
+        // retain every rendered cue and every explicitly resolved manual edit.
+        for(const row of found.result.rows){const v=row.review;if(v&&!M.actionableReview({text:row.text,primary:v.primary,support:v.support,review:v}))row.review=null}
+        found.used=Math.max(found.created,now());bucket.entries.sort((a,b)=>b.used-a.used)
+      }
       // An LRU update is optional. Still return a valid result on a read-only
       // or quota-constrained store. No persistent data is necessary to play.
       try{await write(bucket)}catch{}

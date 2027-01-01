@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[2]
 review_only='--review-only' in sys.argv
 native_only='--native-only' in sys.argv
+review_load_only='--review-load-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -23,12 +24,21 @@ p.seekTo=(seconds,exact)=>{actions.push(['seek',seconds,exact]);v.currentTime=se
 </script>'''
 base_rows=[(1000,2000,'Wir lernen heute.'),(5000,6000,'Ein zweiter Satz.'),(10000,11000,'Ein dritter Satz.'),(12000,13500,'Wir haben viel gelerent.'),(14000,15500,'Wir kommen am Nordtor.'),(16000,17500,'Frau Winterfeld ist hier.')]
 alt_rows=[(1150,2150,'Wir lernen heute.'),(5150,6150,'Ein zweiter Satz.'),(7150,8150,'Bring die Karte mit.'),(10150,11150,'Ein dritter Satz.'),(12150,13650,'Wir haben viel gelernt.'),(14150,15650,'Wir kommen am Osttor.'),(16150,17650,'Frau Winterfels ist hier.')]
+def long_review_fixture(asr):
+    a,b=[],[];t=1000
+    for i in range(629):
+      a.extend([(t,t+1000,f'A fictional line {i}.'),(t+1000,t+2000,'Continue now.')]);b.append((t,t+2000,'Different unaligned text with more words.'));t+=4000
+    for i in range(450):
+      a.append((t,t+2000,'We stay here today.'));b.extend([(t,t+1000,'We stay'),(t+1000,t+2000,'here today.')]);t+=4000
+    for i in range(94):
+      a.append((t,t+1000,'Wir sehen uns am Nordtor.'));b.append((t,t+1000,'Wir sehen uns am Osttor.'));t+=4000
+    return b if asr else a
 def track(rows):return {'events':[{'tStartMs':s,'dDurationMs':e-s,'segs':[{'utf8':t}]} for s,e,t in rows]}
 with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(build_dir,ext)
     bg=ext/'background.js';actual=bg.read_text(encoding='utf-8-sig').replace('chrome.runtime.sendNativeMessage','fixtureNative')
     stub='''globalThis.nativeCalls=[];globalThis.fingerprint='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';globalThis.nativeDelay=350;globalThis.nativeFailure='';globalThis.nativeFailureAt=0;globalThis.singleCorrection=false;globalThis.nativePending=0;globalThis.maxNativePending=0;
-    function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailureAt&&nativeCalls.filter(x=>x.type==='smart_merge').length!==nativeFailureAt?'':nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'review',text:i.primary}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
+    function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailureAt&&nativeCalls.filter(x=>x.type==='smart_merge').length!==nativeFailureAt?'':nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'corrected',text:i.primary.replace('gelerent','gelernt')}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
     '''
     bg.write_text(stub+actual,encoding='utf-8');media=base/'fixture.mp4'
     subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
@@ -61,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               if asr and native_fail:r.fulfill(status=200,content_type='application/json',body='');return
               if asr and native_hold:held_native.append((r,rows));return
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
+            if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture7']:
               stream=params.get('stream',['A'])[0];rows=[(1000,2000,'Original '+stream+' caption.' if params.get('kind')!=['asr'] else 'Supporting '+stream+' caption.')]
               if params.get('hold')==['1']:held_merge.append((r,rows));return
@@ -82,6 +93,23 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.04}',arg=t)
         def paid():return worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').length")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
+        def review_load_regressions():
+          page.goto('https://www.youtube.com/watch?v=fixture15');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture15&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(1.2)
+          worker.evaluate("nativeDelay=25;nativeFailure='';nativeFailureAt=0");before=paid();mode.press('End');active();assert paid()==before+12;assert 'A fictional line 0.' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();assert page.get_by_role('combobox',name='Uncertain caption').count()==0
+          for _ in range(60):
+            cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
+            if cached and any(len(e['result']['rows'])==1802 for e in cached['entries']):break
+            page.wait_for_timeout(100)
+          else:raise AssertionError('Long-video cache did not persist')
+          # Simulate the old implementation's successfully paid result. Inject
+          # the obsolete no-alternative reviews into this isolated fixture only,
+          # retaining one prior explicit manual edit. No new provider work.
+          worker.evaluate("""async()=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.result.rows.length===1802);for(let i=0;i<629;i++){const r=e.result.rows[i*2];r.review={primary:{text:r.text,words:r.words},support:'',proposal:'',reason:'Supporting text spans several primary chunks; boundaries are ambiguous. Keep the original or edit after listening.',resolved:false}}const r=e.result.rows[1];r.review={primary:{text:r.text,words:r.words},support:'',proposal:'',reason:'User review',resolved:true};r.text='Manually saved line.';r.words=null;await chrome.storage.local.set({[k]:bucket})}""")
+          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture15&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(2.2);assert 'Continue now.' in line.inner_text();mode.press('End');active(True);assert paid()==before+12;assert 'Manually saved line.' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();assert page.get_by_role('combobox',name='Uncertain caption').count()==0
+          counts=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>{const rows=x.subtitleMineSmartMergeCacheV1.entries.find(e=>e.result.rows.length===1802).result.rows;return [rows.length,rows.filter(r=>r.review?.reason.startsWith('Supporting text spans')).length,rows.filter(r=>r.review?.resolved).length]})");assert counts==[1802,0,1],counts
+          mode.press('Home');assert 'Continue now.' in line.inner_text();assert paid()==before+12;print('PASS long video: 1802 rendered cues, 629 obsolete reviews eliminated on cached reload, prior edit preserved, Original reverts, 12 new fixture batches then zero additional requests',flush=True)
+        if review_load_only:
+          review_load_regressions();assert not errors,errors;raise SystemExit(0)
         def native_regressions():
           global native_hold,native_fail
           def prepare(video,unverified_initial=False):
@@ -179,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         beforeOriginal=len(requests);mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')",timeout=5000);assert not any('/api/timedtext?' in u and 'kind=asr' not in u and 'tlang=' not in u for u in requests[beforeOriginal:]);assert 'gelerent' in line.inner_text();active();assert 'gelerent' in line.inner_text();assert paid()==1;assert 'No matching site translation' in page.locator('.sm-translation-text').inner_text()
         held_routes[0].fulfill(status=200,content_type='application/json',body=json.dumps(track([(12000,13500,'We learned a lot.')])));page.wait_for_timeout(150)
         seek(7.5);assert line.inner_text()=='Bring die Karte mit.'
-        seek(14.2);assert 'Nordtor' in line.inner_text();page.get_by_role('button',name='Review changes (3)').click();page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');page.screenshot(path=str(root/'build'/'smart-merge-mobile.png'));page.set_viewport_size({'width':1280,'height':900});page.get_by_role('combobox',name='Uncertain caption').press('Home');page.get_by_role('combobox',name='Uncertain caption').press('ArrowDown');page.get_by_role('button',name='Replay region').click();page.wait_for_function("actions.some(a=>a[0]==='seek'&&a[1]===14)");page.evaluate("v.pause()");page.get_by_role('button',name='Supporting: Wir kommen am Osttor.').click();page.get_by_role('button',name='Accept selected or edited').click();assert 'Osttor' in line.inner_text()
+        seek(14.2);assert 'Nordtor' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();page.get_by_role('button',name='Change',exact=True).click();page.locator('.sm-merge-context summary').click();page.get_by_role('button',name='Compare current caption').click();page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');page.screenshot(path=str(root/'build'/'smart-merge-mobile.png'));page.set_viewport_size({'width':1280,'height':900});assert page.get_by_role('combobox',name='Uncertain caption').count()==0;page.get_by_role('button',name='Replay region').click();page.wait_for_function("actions.some(a=>a[0]==='seek'&&a[1]===14)");page.evaluate("v.pause()");page.get_by_role('button',name='Supporting: Wir kommen am Osttor.').click();page.get_by_role('button',name='Accept selected or edited').click();assert 'Osttor' in line.inner_text()
         mode.press('Home');assert 'Nordtor' in line.inner_text();seek(12.2);page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='We learned a lot.'");assert len(held_routes)==1;translation.press('Home');seek(14.2);mode.press('End');active(True);assert paid()==1 and 'Osttor' in line.inner_text()
         # Durable cache preserves explicit review choices after a real reload;
         # Original remains the initial mode and no paid request occurs until
@@ -214,7 +242,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         page.evaluate("const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks=r.captions.playerCaptionsTracklistRenderer.captionTracks.slice(0,1);return r}")
         worker.evaluate("nativeDelay=350;singleCorrection=true");mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Choose two tracks')");assert paid()==6
         page.get_by_role('combobox',name='Supporting track').press('End');active();assert paid()==7
-        seek(12.2);assert 'gelerent' in line.inner_text();page.get_by_role('button',name='Review changes (1)').click();page.get_by_role('textbox',name='Edit merged caption').fill('Wir haben viel gelernt.');page.get_by_role('button',name='Accept selected or edited').click();assert 'gelernt' in line.inner_text()
+        seek(12.2);assert 'gelerent' in line.inner_text();page.get_by_role('button',name='Change',exact=True).click();page.locator('.sm-merge-context summary').click();page.get_by_role('button',name='Compare current caption').click();page.get_by_role('textbox',name='Edit merged caption').fill('Wir haben viel gelernt.');page.get_by_role('button',name='Accept selected or edited').click();assert 'gelernt' in line.inner_text()
         mode.press('Home');mode.press('End');active(True);assert paid()==7 and 'gelernt' in line.inner_text()
         # Latest-only while a paid request is still in flight: wait for it,
         # discard its late response and process only the newer context.
@@ -245,7 +273,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         prior=len(requests);mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('association could not be verified')");assert paid()==13;assert page.get_by_role('combobox',name='Primary track').locator('option').count()==1;assert len([u for u in requests[prior:] if '/api/timedtext?' in u])==0
         mode.press('Home');page.evaluate("p.getAudioTrack=()=>({id:'de.dialogue',languageCode:'de'})");mode.press('End');active();assert paid()==14;page.get_by_role('button',name='Change',exact=True).click();assert 'commentary' not in page.get_by_role('combobox',name='Primary track').inner_text().lower()
         mode.press('Home');page.evaluate("history.pushState({},'', '/watch?v=fixture4');document.dispatchEvent(new Event('yt-navigate-finish'));p.getPlayerResponse=originalResponse;p.getAudioTrack=()=>({id:'de.1',languageCode:'de'});fetch('/api/timedtext?v=fixture4&lang=de&fmt=json3')");page.wait_for_timeout(600);mode.press('End');active();assert paid()==15
-        seek(16.2);assert 'leben.' in line.inner_text() and 'kleben' not in line.inner_text();seek(18.2);assert '5 degrees' in line.inner_text() and '\u2212' in line.inner_text();seek(20.2);assert 'Wir lernen heute.' in line.inner_text();assert page.get_by_role('button',name='Review changes (2)').is_visible()
+        seek(16.2);assert 'leben.' in line.inner_text() and 'kleben' not in line.inner_text();seek(18.2);assert '5 degrees' in line.inner_text() and '\u2212' in line.inner_text();seek(20.2);assert 'Wir lernen heute.' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible()
         if not page.locator('#subtitle-mine-transcript').is_visible():page.get_by_role('button',name='Toggle transcript').click()
         page.get_by_role('searchbox',name='Search transcript').fill('Repeat this phrase.');page.wait_for_function("document.querySelectorAll('.sm-tr-row').length===1");assert page.locator('.sm-tr-row').inner_text().find('Repeat this phrase.')>=0
         # User-reported failure shape: same-language sources with unknown
@@ -262,6 +290,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         mode.press('Home');page.evaluate("history.pushState({},'', '/watch?v=fixture6');document.dispatchEvent(new Event('yt-navigate-finish'));p.getAudioTrack=()=>({id:audio+'.1',languageCode:audio});audio='de';const original=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=original();r.captions.playerCaptionsTracklistRenderer.captionTracks=[];return r};fetch('/api/timedtext?v=fixture6&lang=de&fmt=json3')");page.wait_for_timeout(600);before=paid();mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Choose two tracks')");worker.evaluate('nativeDelay=1600');page.get_by_role('combobox',name='Supporting track').press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge 1/3')");page.evaluate("audio='en'");page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);page.wait_for_timeout(1800);assert paid()==before+1
         review_regressions()
         native_regressions()
+        review_load_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()
