@@ -102,3 +102,14 @@ test('oversize or unsupported control caption is isolated to review instead of b
  const p=M.plan([row(1,2,'a'.repeat(1201)),row(3,4,'Unsafe\u0080 text.'),row(5,6,'Healthy caption')],[row(1,2,'b'.repeat(1201)),row(3,4,'Safe text.'),row(5,6,'Healthy caption.')]);const batches=M.batches(p.rows,true);
  assert.equal(batches.length,1);assert.deepEqual(batches[0].map(x=>x.id),[2]);assert.ok(p.rows[0].review);assert.ok(p.rows[1].review);
 });
+
+
+test('observed caption provenance accepts only verified unique catalog/audio identity',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'};
+ const address=origin+'/api/timedtext?v=fixture&lang=de',url=new URL(address),one={vssId:'.de',languageCode:'de',baseUrl:address};let id='de.A',raw=[one],groups=[{audioTrackId:'de.A',captionTrackIndices:[0]}],available=[{id:'de.A'},{id:'de.B'}];
+ const player={matches:()=>false,getAudioTrack:()=>id?{id,languageCode:'de'}:undefined,getAvailableAudioTracks:()=>available,getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw,audioTracks:groups}}})};const window={fetch(){},postMessage(){},addEventListener(){}};
+ vm.runInNewContext(source,{URL,window,location,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});const proof=()=>window.SubtitleMineCaptionProvenance(url);
+ const a=proof();assert.ok(a?.trackKey);id='de.B';groups=[{audioTrackId:'de.B',captionTrackIndices:[0]}];const b=proof();assert.ok(b);assert.notEqual(a.audioKey,b.audioKey);assert.equal(a.trackKey,b.trackKey);
+ raw=[one,{...one,vssId:'.de.other',baseUrl:address+'&stream=A'}];assert.equal(proof(),null);raw=[one];id='';assert.equal(proof(),null);
+ id='de.A';groups=[];available=[{id:'de.A'}];raw=[];assert.equal(proof()?.trackKey,'current');assert.equal(window.SubtitleMineCaptionProvenance(new URL('https://m.youtube.com/api/timedtext?v=fixture&lang=de')),null);
+});

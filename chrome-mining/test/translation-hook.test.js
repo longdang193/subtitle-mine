@@ -40,7 +40,7 @@ function scenario(fetcher){
   const url=lang=>'https://www.youtube.com/api/timedtext?v=fixture1&lang='+lang+'&fmt=json3';
   const fetch=lang=>{box.fixtureUrl=url(lang);return vm.runInContext('window.fetch(fixtureUrl)',box)};
   const event=(trackKey,target,kind='subtitle-mine-translation-request')=>{box.fixtureData={dualsub:kind,videoId:'fixture1',trackKey,target};vm.runInContext('listener({source:window,origin:location.origin,data:fixtureData})',box)};
-  return {calls,messages,fetch,event};
+  return {calls,messages,fetch,event,box};
 }
 const caption=text=>JSON.stringify({events:[{tStartMs:0,dDurationMs:1000,segs:[{utf8:text}]}]});
 const response=(body,ok=true)=>{const r={ok,text:async()=>body,clone:()=>r};return r};
@@ -106,4 +106,19 @@ test('turning translation off cancels an unstarted queued target',async()=>{
   pending.get('en')(response(caption('Hello')));pending.get('fr')(response(caption('Bonjour')));await tick();
   assert.deepEqual(s.calls.map(u=>u.searchParams.get('tlang')),[null,'en','fr']);
   assert.ok(s.messages.some(m=>m.dualsub==='translation-deferred'&&m.target==='it'));
+});
+
+
+test('original caption provenance belongs to dispatch and response, not merely current audio',async()=>{
+ let resolve;const s=scenario(()=>new Promise(r=>resolve=r));let audio='A';s.box.SubtitleMineCaptionProvenance=()=>({audioKey:'de.'+audio,trackKey:'manual'});
+ const old=s.fetch('de');audio='B';resolve(response(caption('Old A')));await old;await tick();const stale=s.messages.filter(m=>m.dualsub==='track').at(-1);assert.equal(stale.audioProof,null);
+ const fresh=s.fetch('de');resolve(response(caption('Fresh B')));await fresh;await tick();const observed=s.messages.filter(m=>m.dualsub==='track').at(-1);assert.equal(observed.audioProof.audioKey,'de.B');assert.equal(observed.audioProof.trackKey,'manual');assert.notEqual(observed.trackKey,stale.trackKey);
+});
+
+
+test('XHR provenance is captured at send rather than open and invalidated on response audio change',()=>{
+ let audio='A';const messages=[];class XHR{open(){}send(){}addEventListener(_,fn){this.load=fn}finish(text){this.status=200;this.responseType='text';this.responseText=caption(text);this.load()}}
+ const box=vm.createContext({URL,Request,Response,TextDecoder,AbortController,setTimeout,clearTimeout,location:new URL('https://www.youtube.com/watch?v=fixture1'),XMLHttpRequest:XHR,fetch:async()=>response(''),postMessage:d=>messages.push(d),addEventListener(){},SubtitleMineCaptionProvenance:()=>({audioKey:'de.'+audio,trackKey:'manual'})});box.window=box;vm.runInContext(hook,box);
+ const xhr=new XHR(),url='https://www.youtube.com/api/timedtext?v=fixture1&lang=de&fmt=json3';xhr.open('GET',url);audio='B';xhr.send();audio='A';xhr.finish('B response');assert.equal(messages.at(-1).audioProof,null);
+ xhr.open('GET',url);audio='B';xhr.send();xhr.finish('B response verified');assert.equal(messages.at(-1).audioProof.audioKey,'de.B');
 });

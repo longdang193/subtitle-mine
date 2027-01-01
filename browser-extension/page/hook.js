@@ -15,7 +15,7 @@
 
   const baseKey = url => JSON.stringify(['v','lang','kind','name','id'].map(key=>(url.searchParams.get(key)||'').slice(0,100)));
   const currentId = () => location.pathname==='/watch'?new URL(location.href).searchParams.get('v'):null;
-  let original=null,originalText=null,version=0,requestOrder=0,activeOrder=0;
+  let original=null,originalText=null,originalProof=null,version=0,requestOrder=0,activeOrder=0;
   const sourceKey=()=>original?JSON.stringify([baseKey(original),version]):'';
   const translations=new Map(),inFlight=new Map(),failedTargets=new Set();
   let queued=null;
@@ -45,15 +45,17 @@
       return usable;
     }catch{return false}
   }
-  function remember(url,text,order){
+  const provenance=url=>{try{return window.SubtitleMineCaptionProvenance?.(url)||null}catch{return null}};
+  const sameProof=(a,b)=>a?.audioKey===b?.audioKey&&a?.trackKey===b?.trackKey;
+  function remember(url,text,order,proof){
     if(url.searchParams.get('v')!==currentId()||order<activeOrder)return false;
-    if(!original||baseKey(original)!==baseKey(url)||originalText!==text){
+    if(!original||baseKey(original)!==baseKey(url)||originalText!==text||!sameProof(originalProof,proof)){
       clearTranslations();version++;
     }
-    activeOrder=order;originalText=text;original=new URL(url.href);original.searchParams.delete('tlang');
+    activeOrder=order;originalText=text;originalProof=proof;original=new URL(url.href);original.searchParams.delete('tlang');
     return true;
   }
-  const send = (url, text, order=0, validated=false) => {
+  const send = (url, text, order=0, validated=false,observed=null) => {
     if(url.searchParams.get('v')!==currentId()||(!validated&&!validTrack(text)))return false;
     if(url.searchParams.get('tlang')){
       const key=sourceKey(),target=url.searchParams.get('tlang');
@@ -68,8 +70,9 @@
     }
     // A previous successful response may be used while a later request is
     // pending. Once a newer valid response wins, an older one cannot replace it.
-    if(!remember(url,text,order))return false;
-    window.postMessage({ dualsub: 'track', videoId: url.searchParams.get('v'), lang: url.searchParams.get('lang') || '', trackKey:sourceKey(), text }, location.origin);
+    const live=provenance(url),proof=observed&&sameProof(observed,live)?observed:null;
+    if(!remember(url,text,order,proof))return false;
+    window.postMessage({ dualsub: 'track', videoId: url.searchParams.get('v'), lang: url.searchParams.get('lang') || '', trackKey:sourceKey(), audioProof:proof,text }, location.origin);
     return true;
   };
 
@@ -85,24 +88,33 @@
     if (asked.has(url.href)) return;
     asked.add(url.href);
     if(asked.size>16)asked.delete(asked.values().next().value);
-    const order=++requestOrder;
-    pageFetch(url.href, { credentials: 'include' }).then((r) => r.ok && r.text().then((t) => send(url, t, order)), () => {}).catch(()=>{});
+    const order=++requestOrder,observed=provenance(url);
+    pageFetch(url.href, { credentials: 'include' }).then((r) => r.ok && r.text().then((t) => send(url, t, order,false,observed)), () => {}).catch(()=>{});
   };
 
-  const open = XMLHttpRequest.prototype.open;
+  const open = XMLHttpRequest.prototype.open,sendRequest=XMLHttpRequest.prototype.send;
+  const xhrContexts=new WeakMap();
   XMLHttpRequest.prototype.open = function (method, address) {
     const translated=trackUrl(address,true),url = trackUrl(address)||translated;
-    const order=url&&!translated?++requestOrder:0;
+    const order=url&&!translated?++requestOrder:0,record={url,translated,observed:null};
+    xhrContexts.set(this,record);
     if(translated)originalOf(address);
     if (url) {
       this.addEventListener('load', () => {
-        if (this.status < 200 || this.status >= 300) return;
-        if (this.responseType === '' || this.responseType === 'text') send(url, this.responseText, order);
-        else if (this.responseType === 'json') send(url, JSON.stringify(this.response), order);
-        else if (this.responseType === 'arraybuffer' && this.response) send(url, new TextDecoder().decode(this.response), order);
-      });
+        if(xhrContexts.get(this)!==record||this.status < 200 || this.status >= 300)return;
+        if (this.responseType === '' || this.responseType === 'text') send(url, this.responseText, order,false,record.observed);
+        else if (this.responseType === 'json') send(url, JSON.stringify(this.response), order,false,record.observed);
+        else if (this.responseType === 'arraybuffer' && this.response) send(url, new TextDecoder().decode(this.response), order,false,record.observed);
+      },{once:true});
     }
     return open.apply(this, arguments);
+  };
+  // open() configures the request; send() actually dispatches it. Bind
+  // provenance at dispatch rather than allowing a later audio change between
+  // open and send to bless the response as the previous stream.
+  if(typeof sendRequest==='function')XMLHttpRequest.prototype.send=function(){
+    const record=xhrContexts.get(this);if(record?.url&&!record.translated)record.observed=provenance(record.url);
+    return sendRequest.apply(this,arguments);
   };
 
   // The mining extension may request a translated text track, using only
@@ -156,12 +168,12 @@
   });
 
   window.fetch = function (input) {
-    const reply = pageFetch.apply(this, arguments);
     const address = input instanceof Request ? input.url : input;
     const translated=trackUrl(address,true),url=trackUrl(address)||translated;
-    const order=url&&!translated?++requestOrder:0;
+    const order=url&&!translated?++requestOrder:0,observed=url&&!translated?provenance(url):null;
+    const reply = pageFetch.apply(this, arguments);
     if(translated)originalOf(address);
-    if(url)reply.then(r=>r.ok&&r.clone().text().then(t=>send(url,t,order)),()=>{}).catch(()=>{});
+    if(url)reply.then(r=>r.ok&&r.clone().text().then(t=>send(url,t,order,false,observed)),()=>{}).catch(()=>{});
     return reply;
   };
 })();
