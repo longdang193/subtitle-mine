@@ -183,7 +183,10 @@
     function activate(saved,cached){active=saved;saved.cachedReuse=cached;install(M.materialize(saved.rows),saved.lang,saved.key);box.hidden=true;row.hidden=false;change.hidden=false;retry.hidden=true;showActive(saved,cached);updateReview()}
     function updateReview(){if(!active)return;reviewButton.hidden=!active.rows.some(r=>r.review);if(!review.hidden)drawReview()}
     function drawReview(){
-      const at=getState().captionTime;const r=Number.isFinite(at)?active?.rows.find(r=>r.review&&r.start<=at+.001&&r.end>at+.001):null;
+      const at=getState().captionTime;const matches=Number.isFinite(at)?active?.rows.filter(r=>r.start<=at+.001&&r.end>at+.001)||[]:[];
+      // Multiple overlapping source cues cannot be attributed to one current
+      // displayed caption reliably. Never show an alternative for the wrong row.
+      const r=matches.length===1&&matches[0].review?matches[0]:null;
       reviewChoices.replaceChildren();reviewActions.hidden=!r;reviewEdit.hidden=!r;
       if(!r){review.dataset.id='';reviewEdit.value='';reviewStatus.textContent='';reviewText.textContent='No alternative for the current caption. Switch CC mode to Original at any time.';return}
       drawCandidate(r);
