@@ -864,6 +864,28 @@ class StudyPlaybackTest {
     }
 
     @Test
+    fun sentencePauseRunnerUsesTheCurrentNaturalFlowSetting() {
+        val rows =
+            withSentenceSlices(
+                "We go home.",
+                listOf(lines[0].copy(originalText = "We go"), lines[1].copy(originalText = "home.")),
+            )
+        for (natural in listOf(false, true)) {
+            val scripts = mutableListOf<String>()
+            val controller = YouTubeWebController().apply { bindScripts { scripts += it } }
+            val runner = StudyPlaybackRunner(controller, schedule = { _, _ -> })
+            runner.state = DualSubUiState(activeVideoId = "abcdefghijk", segments = rows, naturalSubtitlesEnabled = natural)
+            runner.settings = StudySettings(playMode = StudyPlayMode.PAUSE_AFTER_SENTENCE)
+            runner.onSecond("abcdefghijk", 1.1f, "s1")
+            runner.onSecond("abcdefghijk", 2.95f, "s1")
+            assertEquals(if (natural) 0 else 1, scripts.count { it == webPauseScript() })
+            runner.onSecond("abcdefghijk", 3.6f, "s1")
+            runner.onSecond("abcdefghijk", 4.95f, "s1")
+            assertEquals(if (natural) 1 else 2, scripts.count { it == webPauseScript() })
+        }
+    }
+
+    @Test
     fun pauseAfterReplayDefaultsOffAndNeverPausesOnLineTap() {
         val settings = StudySettings()
         assertFalse(settings.pauseAfterReplay)

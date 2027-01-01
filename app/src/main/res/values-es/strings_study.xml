@@ -8,6 +8,8 @@
     <string name="study_play_mode_normal_description">El video se reproduce como siempre.</string>
     <string name="study_play_mode_pause_after">Pausar después de cada línea</string>
     <string name="study_play_mode_pause_after_description">Pausa cuando termina cada línea de subtítulos. Pulsa reproducir para la siguiente.</string>
+    <string name="study_play_mode_pause_sentence">Pausar después de cada oración</string>
+    <string name="study_play_mode_pause_sentence_description">Pausa al final de cada oración, o de cada línea si no se conocen los límites de las oraciones. Pulsa reproducir para continuar.</string>
     <string name="study_play_mode_read_first">Leer primero</string>
     <string name="study_play_mode_read_first_description">Se detiene al inicio de cada línea para que la leas antes de oírla.</string>
     <string name="study_play_mode_listen_first">Escuchar primero</string>

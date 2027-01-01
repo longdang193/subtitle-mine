@@ -197,6 +197,11 @@ enum class StudyPlayMode(
 ) {
     NORMAL("normal", R.string.study_play_mode_normal, R.string.study_play_mode_normal_description),
     PAUSE_AFTER_LINE("pause_after_line", R.string.study_play_mode_pause_after, R.string.study_play_mode_pause_after_description),
+    PAUSE_AFTER_SENTENCE(
+        "pause_after_sentence",
+        R.string.study_play_mode_pause_sentence,
+        R.string.study_play_mode_pause_sentence_description,
+    ),
     READ_FIRST("read_first", R.string.study_play_mode_read_first, R.string.study_play_mode_read_first_description),
     LISTEN_FIRST("listen_first", R.string.study_play_mode_listen_first, R.string.study_play_mode_listen_first_description),
 

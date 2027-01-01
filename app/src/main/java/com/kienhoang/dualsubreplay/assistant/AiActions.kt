@@ -55,7 +55,10 @@ internal val AI_DAILY_GOALS = listOf("off", "5", "10", "15", "20", "30", "45", "
 
 /** The keys of `StudyPlayMode`; a test keeps them equal. */
 internal val AI_STUDY_PLAY_MODES =
-    listOf("normal", "pause_after_line", "read_first", "listen_first", "dictation", "repeat_line", "shadowing", "new_word_lines")
+    listOf(
+        "normal", "pause_after_line", "pause_after_sentence", "read_first", "listen_first", "dictation", "repeat_line", "shadowing",
+        "new_word_lines",
+    )
 
 /** The keys of `SkipSilence`; a test keeps them equal. */
 internal val AI_SKIP_SILENCE = listOf("off", "2x", "4x", "jump")
@@ -734,6 +737,7 @@ private val SETTING_CHOICE_ALIASES by lazy {
                 "off" to "normal",
                 "pause" to "pause_after_line",
                 "pause_after_each_line" to "pause_after_line",
+                "pause_after_each_sentence" to "pause_after_sentence",
                 "repeat" to "repeat_line",
                 "repeat_each_line" to "repeat_line",
                 "new_words" to "new_word_lines",
@@ -926,7 +930,8 @@ internal fun aiSettingValues(setting: AiSetting): String =
                 "auto waits 2 on mobile data and 4 on Wi-Fi)"
         AiSetting.STUDY_PLAY_MODE ->
             choiceList(setting.choices) +
-                " (pause_after_line pauses after each line, read_first stops at each line's start, listen_first hides subtitles " +
+                " (pause_after_line pauses after each line, pause_after_sentence pauses after each sentence, " +
+                "read_first stops at each line's start, listen_first hides subtitles " +
                 "until each line ends, dictation hides each line until the user types what they heard and checks it in the " +
                 "subtitle panel, repeat_line plays each line study_repeat_count times, shadowing pauses after each line " +
                 "while the user says it aloud, then plays on, " +
