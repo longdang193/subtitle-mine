@@ -65,6 +65,10 @@ def sequence_fixture(asr):
     a=[(1000,2000,'Wir sind schon zu Hause.'),(5000,6000,'Das Abendessen ist fertig.'),(8000,9200,'Mein Lieblingsmesser.'),(11000,12000,'Das sieht sehr lecker aus.'),(15000,16000,'Wir räumen den Tisch ab.'),(18000,19000,'Wir haben fünf Teller.')]
     if not asr:return a
     return [(1250,2240,a[0][2]),(4680,5780,a[1][2]),(7280,7930,'Ah, Nudeln,'),(7980,8990,'mein Lieblingsessen.'),(11360,12120,a[3][2]),(14900,16180,a[4][2]),(17810,18990,'Wir haben sechs Teller.')]
+def trailing_duplicate_fixture(asr):
+    p=[(1000,2000,'Das ist der Anfang.'),(5000,6000,'Das Wetter ist schön.'),(8000,9200,'Wir gehen heute Abend gemeinsam'),(11000,11500,'weiter'),(12000,12900,'spazieren.'),(15000,16000,'Das ist das Ende.')]
+    if asr:p[2]=(8000,9200,'Wir gehen heute Abend gemeinsam weiter spazieren.')
+    return p
 def track(rows):return {'events':[{'tStartMs':s,'dDurationMs':e-s,'segs':[{'utf8':t}]} for s,e,t in rows]}
 with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(build_dir,ext)
@@ -114,6 +118,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixtureSequence']:rows=sequence_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixtureTrailingDuplicate']:rows=trailing_duplicate_fixture(params.get('kind')==['asr'])
             if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof'],['fixtureEvidenceRevision'],['fixtureEvidenceToken'],['fixtureEvidenceDense']):
               rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
               if params.get('v')==['fixtureEvidenceRevision'] and params.get('revision')==['B'] and params.get('kind')==['asr']:rows[2]=(8000,9000,'Wir treffen Herrn Rob Hol am Seil.')
@@ -152,6 +157,12 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           assert 'Ah, Nudeln, mein Lieblingsessen.' in line.inner_text(),line.inner_text();seek(18.5);assert 'fünf Teller' in line.inner_text() and 'sechs Teller' not in line.inner_text(),line.inner_text()
           count=paid();mode.press('Home');seek(8.5);assert 'Mein Lieblingsmesser.' in line.inner_text();mode.press('End');active(True);assert paid()==count and 'Ah, Nudeln, mein Lieblingsessen.' in line.inner_text()
           print('PASS staggered sequence split, exact AI support shown at original position, protected numbers retained, exact cache reuse without provider call',flush=True)
+          # A fragmented ending already exists in later primary cues. Even a
+          # mock AI support choice must not introduce a second copy of it.
+          page.goto('https://www.youtube.com/watch?v=fixtureTrailingDuplicate');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureTrailingDuplicate&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.5);assert 'Wir gehen heute Abend gemeinsam' in line.inner_text();count=paid();mode.press('End');active();assert paid()>=count
+          assert 'Wir gehen heute Abend gemeinsam' in line.inner_text() and 'weiter spazieren' not in line.inner_text(),line.inner_text();seek(11.25);assert 'weiter' in line.inner_text(),line.inner_text();seek(12.3);assert 'spazieren.' in line.inner_text(),line.inner_text()
+          count=paid();mode.press('Home');seek(8.5);mode.press('End');active(True);assert paid()==count and 'weiter spazieren' not in line.inner_text();print('PASS multi-cue trailing duplicate veto through Chromium and durable cache',flush=True)
+
         if sequence_only:
           sequence_regressions();assert not errors,errors;raise SystemExit(0)
         def legacy_v4_regressions():
