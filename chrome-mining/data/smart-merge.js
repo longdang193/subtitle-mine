@@ -83,7 +83,7 @@
     return {align,rows:out.sort((x,y)=>x.start-y.start||x.id-y.id)};
   }
   // Match exact source text after normalization; factual words and numbers
-  // are not automatically replaced. A single supported lowercase typo may
+  // are not automatically replaced. A single supported lowercase Latin insertion/deletion typo may
   // be accepted only if it cannot affect a protected numeric/negation token.
   const protectedWords=/^(?:\d|no$|not$|never$|none$|nicht$|nie$|kein|ohne$|weder$|nein$|sans$|pas$|nunca$|kh[oô]ng$)/iu;
   function oneEdit(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0,j=0,n=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(++n>1)return false;if(a.length>=b.length)i++;if(b.length>=a.length)j++}return n+(a.length-i)+(b.length-j)<=1}
@@ -94,7 +94,7 @@
     const a=primary.match(/[\p{L}\p{M}\p{N}]+/gu)||[],b=text.match(/[\p{L}\p{M}\p{N}]+/gu)||[];
     if(a.length!==b.length)return false;let differences=0;
     for(let i=0;i<a.length;i++){if(a[i].toLowerCase()===b[i].toLowerCase())continue;
-      if(++differences>1||a[i].length<5||b[i].length<5||a[i]!==a[i].toLowerCase()||b[i]!==b[i].toLowerCase()||/\d/u.test(a[i]+b[i])||protectedWords.test(a[i])||protectedWords.test(b[i])||!oneEdit(a[i],b[i]))return false;
+      if(++differences>1||a[i].length<5||b[i].length<5||Math.abs(a[i].length-b[i].length)!==1||!/^[\p{Script=Latin}\p{M}]+$/u.test(a[i])||!/^[\p{Script=Latin}\p{M}]+$/u.test(b[i])||a[i]!==a[i].toLowerCase()||b[i]!==b[i].toLowerCase()||protectedWords.test(a[i])||protectedWords.test(b[i])||!oneEdit(a[i],b[i]))return false;
     }return differences===1;
   }
   function boundedCorrection(primary,support,text){

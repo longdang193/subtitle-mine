@@ -44,3 +44,10 @@ test('corrected cue retains actual word-time anchors on one-to-one mapping, neve
  assert.deepEqual(M.materialize(result)[0].words,[{text:'Wir haben',time:1},{text:'gelernt.',time:2},{text:'Weiter.',time:4}]);
  result[0].text='Wir haben jetzt gelernt. Weiter.';assert.equal(M.materialize(result)[0].words,undefined);
 });
+
+
+test('one-letter substitutions in real words and non-Latin text are review-only, not silently rewritten',()=>{
+ for(const [a,b] of [['Wir fahren morgen.','Wir fahren morden.'],['\u6211\u4eec\u53bb\u5317\u8fb9\u7684\u95e8','\u6211\u4eec\u53bb\u4e1c\u8fb9\u7684\u95e8']]){
+  const p=M.plan([row(1,2,a)],[row(1,2,b)]),batch=M.batches(p.rows)[0];assert.equal(M.apply(p.rows,[{id:0,decision:'support',text:b}],batch),true);assert.equal(p.rows[0].text,a);assert.ok(p.rows[0].review);
+ }
+});
