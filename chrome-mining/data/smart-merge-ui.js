@@ -219,10 +219,11 @@
       const guardContinuation=()=>{if(boundToken&&!canResume(boundToken)){checkpoint=null;throw stale()}};
       guardContinuation();
       phase='cache';let cacheToken=null;
-      // Probe the exact current key first, then the two known predecessor
+      // Probe the exact current key first, then the known predecessor
       // schemas. v4 used the verified audio context and pair flag, unlike v2.
       // Never scan the cache by video/track or loosen the native receipt.
       const predecessorInputs=boundToken?[]:[
+        M.legacyAdjacentVersion?[M.legacyAdjacentVersion,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]:null,
         M.legacyEvidenceVersion?[M.legacyEvidenceVersion,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]:null,
         M.legacyVersion?[M.legacyVersion,...sourceFields,legacyContext,reviewEverything,fingerprint]:null
       ].filter(Boolean);
