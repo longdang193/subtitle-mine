@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             page.wait_for_timeout(40)
           else:raise AssertionError('Expected one in-flight fixture call')
           page.evaluate('proofLost=true');page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);assert paid()==count+1 and 'Rob Hol ' in line.inner_text();worker.evaluate('nativeDelay=350');print('PASS verified-audio receipt loss with stable coarse audio identity rejects pending lexical result',flush=True)
-        def review_regressions():
+        def revision_evidence_regressions():
           for suffix,param in [('Revision','revision'),('Token','signature')]:
             vid='fixtureEvidence'+suffix
             page.goto('https://www.youtube.com/watch?v='+vid);page.wait_for_selector('#subtitle-mine-bar')
@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.goto('https://www.youtube.com/watch?v=fixtureEvidenceDense');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidenceDense&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();mode.press('End');active();assert paid()==count+1 and 'Rob Hol ' in line.inner_text();assert 'Agreed nearby item' not in worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1).context")
           print('PASS same-key exact revision and opaque token change discard pending results; dense time-window contradiction retained',flush=True)
         if '--review-evidence-only' in sys.argv:
-          review_regressions();assert not errors,errors;raise SystemExit(0)
+          revision_evidence_regressions();assert not errors,errors;raise SystemExit(0)
         if evidence_only:
           evidence_regressions();assert not errors,errors;raise SystemExit(0)
         def source_priority_regressions():
@@ -427,7 +427,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         source_priority_regressions()
         catalog_revision_regressions()
         evidence_regressions()
-        review_regressions()
+        revision_evidence_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()
