@@ -11,6 +11,7 @@ source_priority_only='--source-priority-only' in sys.argv
 catalog_only='--catalog-only' in sys.argv
 evidence_only='--evidence-only' in sys.argv
 v4_only='--v4-only' in sys.argv
+sequence_only='--sequence-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -51,6 +52,12 @@ def evidence_fixture(asr,negative=False):
       p[1]=(5000,6000,'Ich glaube, wir wollen kleben.');p[2]=(8000,9000,'Wir wollen leben.');p[3]=(11000,12000,'Wie gesagt, wir wollen kleben.')
     if asr:p[2]=(8000,9000,'Wir wollen kleben.' if negative else 'Wir treffen Herrn Rob Hall am Seil.')
     return p
+def sequence_fixture(asr):
+    # Only the two reported conflicting phrases are shared; timing and the
+    # surrounding dialogue are fictional. Support is split with local drift.
+    a=[(1000,2000,'Wir sind schon zu Hause.'),(5000,6000,'Das Abendessen ist fertig.'),(8000,9200,'Mein Lieblingsmesser.'),(11000,12000,'Das sieht sehr lecker aus.'),(15000,16000,'Wir räumen den Tisch ab.'),(18000,19000,'Wir haben fünf Teller.')]
+    if not asr:return a
+    return [(1250,2240,a[0][2]),(4680,5780,a[1][2]),(7280,7930,'Ah, Nudeln,'),(7980,8990,'mein Lieblingsessen.'),(11360,12120,a[3][2]),(14900,16180,a[4][2]),(17810,18990,'Wir haben sechs Teller.')]
 def track(rows):return {'events':[{'tStartMs':s,'dDurationMs':e-s,'segs':[{'utf8':t}]} for s,e,t in rows]}
 with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(build_dir,ext)
@@ -99,6 +106,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixtureSequence']:rows=sequence_fixture(params.get('kind')==['asr'])
             if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof'],['fixtureEvidenceRevision'],['fixtureEvidenceToken'],['fixtureEvidenceDense']):
               rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
               if params.get('v')==['fixtureEvidenceRevision'] and params.get('revision')==['B'] and params.get('kind')==['asr']:rows[2]=(8000,9000,'Wir treffen Herrn Rob Hol am Seil.')
@@ -130,6 +138,15 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.04}',arg=t)
         def paid():return worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').length")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
+        def sequence_regressions():
+          page.goto('https://www.youtube.com/watch?v=fixtureSequence');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureSequence&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.5);assert 'Mein Lieblingsmesser.' in line.inner_text();count=paid();mode.press('End');active();assert paid()>count
+          requests_made=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').flatMap(x=>x.items)")
+          assert any(x['primary']=='Mein Lieblingsmesser.' and x['support']=='Ah, Nudeln, mein Lieblingsessen.' for x in requests_made),requests_made
+          assert 'Ah, Nudeln, mein Lieblingsessen.' in line.inner_text(),line.inner_text();seek(18.5);assert 'fünf Teller' in line.inner_text() and 'sechs Teller' not in line.inner_text(),line.inner_text()
+          count=paid();mode.press('Home');seek(8.5);assert 'Mein Lieblingsmesser.' in line.inner_text();mode.press('End');active(True);assert paid()==count and 'Ah, Nudeln, mein Lieblingsessen.' in line.inner_text()
+          print('PASS staggered sequence split, exact AI support shown at original position, protected numbers retained, exact cache reuse without provider call',flush=True)
+        if sequence_only:
+          sequence_regressions();assert not errors,errors;raise SystemExit(0)
         def legacy_v4_regressions():
           for verified in (True,False):
             vid='fixtureV4Verified' if verified else 'fixtureV4Unverified'
@@ -513,6 +530,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         source_priority_regressions()
         catalog_revision_regressions()
         evidence_regressions()
+        sequence_regressions()
         legacy_v4_regressions()
         revision_evidence_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
