@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 
 root=Path(__file__).resolve().parents[2]
 youtube="""<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:700px;max-width:100%}</style>
@@ -46,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
                 else:r.fulfill(status=404,body='')
             ctx.route('**/*',route)
             page.goto('https://www.youtube.com/watch?v=listening1')
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             page.evaluate("fetch('/api/timedtext?v=listening1&lang=de&fmt=json3')")
             page.wait_for_function("document.querySelector('video').readyState>=3")
             page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')")
@@ -174,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
             assert not page.evaluate("document.querySelector('video').paused")
             # Exact Android #22 six timed cues on the Chrome entry point.
             page.goto('https://www.youtube.com/watch?v=ordinalfixture')
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             page.evaluate("fetch('/api/timedtext?v=ordinalfixture&lang=de&fmt=json3')")
             page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')")
             assert mode.input_value()=='sentence'
@@ -199,7 +200,7 @@ with tempfile.TemporaryDirectory(prefix='sm-listening-') as tmp:
             mode.press('End')
             # Native TextTrack path through the same shared control.
             page.goto('https://www.netflix.com/watch/1234567')
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             page.wait_for_function("document.querySelector('video').readyState>=3")
             assert mode.input_value()=='sentence'
             page.evaluate("""()=>{const v=document.querySelector('video');const track=v.addTextTrack('subtitles','German','de');track.mode='showing';

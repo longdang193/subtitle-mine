@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 
 root = Path(__file__).resolve().parents[2]
 
@@ -94,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="subtitle-netflix-") as tmp:
                     r.fulfill(status=404,body="")
             context.route("https://www.netflix.com/**",route)
             page.goto("https://www.netflix.com/watch/81234567")
-            page.wait_for_selector("#subtitle-mine-bar")
+            page.wait_for_selector("#subtitle-mine-bar");open_settings(page)
             page.wait_for_function("v.readyState>=2")
             panel=page.locator("#subtitle-mine-bar")
             line=page.locator(".sm-line")

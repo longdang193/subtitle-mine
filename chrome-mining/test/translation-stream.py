@@ -2,6 +2,7 @@
 import json,shutil,subprocess,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 ROOT=Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
     base=Path(tmp);ext=base/'extension'
@@ -82,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
                 else:r.fulfill(status=404,body='')
             page.route('**/*',route)
             page.goto('https://www.youtube.com/watch?v=fixture1')
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             # A later original request fails while the earlier usable German
             # track is pending. With translation Off it must still be displayed.
             page.evaluate("Promise.all([fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3'),fetch('/api/timedtext?v=fixture1&lang=en&fmt=json3')]).then(rs=>rs.map(r=>r.status))")
@@ -155,6 +156,12 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             assert badge.text_content()=='Online AI' and not badge.is_visible()
             assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==1
             assert worker.evaluate("received.at(-1).payload.texts")==['Eine gute Frage.','Eine neue Antwort.']
+            toggle=page.locator('#subtitle-mine-bar').get_by_role('button',name='Settings',exact=True)
+            toggle.click();assert not mode.is_visible() and row.is_visible()
+            panel=page.locator('#subtitle-mine-bar');assert panel.evaluate("p=>p.querySelector('.sm-translation-line').getBoundingClientRect().bottom<=p.querySelector('.sm-footer-actions').getBoundingClientRect().top+1")
+            panel.screenshot(path=str(ROOT/'build'/'compact-translation-closed.png'))
+            page.wait_for_timeout(200);assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==1
+            open_settings(page);assert mode.input_value()=='online';panel.screenshot(path=str(ROOT/'build'/'compact-translation-open.png'))
             seek(4.5)
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online en: Eine neue Antwort.'")
             assert badge.text_content()=='Online AI' and not badge.is_visible()
@@ -195,7 +202,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             assert not row.is_visible()
             page.wait_for_function("document.querySelector('.sm-translation-line').hidden")
             page.reload()
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             page.wait_for_function("document.querySelector('.sm-translation-controls select').value==='off'")
             assert not page.locator('.sm-translation-line').is_visible()
             # A two-track cache in both isolated and MAIN worlds must allow
@@ -220,6 +227,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             # DOM-only streams have no reliable source metadata. Prompt for
             # an explicit fallback language rather than guessing from UI locale.
             page.goto('https://www.netflix.com/watch/123456')
+            open_settings(page)
             page.get_by_role('button',name='Mine fremde',exact=True).wait_for()
             choose(page.get_by_role('combobox',name='Translation',exact=True),'local')
             choose(page.get_by_role('combobox',name='Translate to'),'vi')

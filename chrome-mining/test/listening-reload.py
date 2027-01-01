@@ -3,6 +3,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 
 root = Path(__file__).resolve().parents[2]
 html = '<html><div id="movie_player"><video muted></video><button class="ytp-subtitles-button" aria-pressed="true">CC</button></div><div id="below"></div></html>'
@@ -24,6 +25,7 @@ with tempfile.TemporaryDirectory(prefix='sm-reload-test-') as tmp:
         def open_video(ctx):
             page = ctx.pages[0]
             page.goto(url)
+            open_settings(page)
             selector = page.get_by_role('combobox', name='Listening mode')
             selector.wait_for()
             page.wait_for_function("!document.querySelector('[aria-label=\"Listening mode\"]').disabled")

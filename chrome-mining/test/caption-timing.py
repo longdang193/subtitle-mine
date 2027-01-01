@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 
 root=Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
@@ -75,6 +76,22 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             assert 5<=page.evaluate("document.querySelector('video').currentTime")<5.35
             page.evaluate("document.querySelector('video').pause()")
             seek(5.1,'World!')
+            toggle=page.get_by_role('button',name='Settings',exact=True)
+            panel=page.locator('#subtitle-mine-bar');settings=page.locator('#subtitle-mine-settings')
+            assert toggle.get_attribute('aria-expanded')=='false' and not settings.is_visible()
+            assert page.get_by_role('button',name='Toggle transcript',exact=True).is_visible() and page.get_by_role('button',name='Replay subtitle').is_visible()
+            assert panel.evaluate("p=>p.querySelector('.sm-line').getBoundingClientRect().bottom<=p.querySelector('.sm-footer-actions').getBoundingClientRect().top+1")
+            panel.screenshot(path=str(root/'build'/'compact-controls-closed.png'))
+            closed=panel.evaluate('p=>p.getBoundingClientRect().height');pref=worker.evaluate("chrome.storage.local.get(['showNativeYoutubeCaptions','subtitleMineListening','subtitleMineTranslation'])")
+            toggle.press('Enter');assert toggle.get_attribute('aria-expanded')=='true' and settings.is_visible()
+            assert panel.evaluate("p=>p.querySelector('.sm-line').getBoundingClientRect().bottom<=p.querySelector('.sm-settings').getBoundingClientRect().top+1")
+            assert panel.evaluate('p=>p.getBoundingClientRect().height')>closed
+            panel.screenshot(path=str(root/'build'/'compact-controls-open.png'))
+            toggle.press('Enter');assert not settings.is_visible() and line.inner_text()=='World!'
+            assert worker.evaluate("chrome.storage.local.get(['showNativeYoutubeCaptions','subtitleMineListening','subtitleMineTranslation'])")==pref and page.evaluate('ccClicks')==1
+            page.set_viewport_size({'width':320,'height':768});assert panel.evaluate('p=>p.scrollWidth<=p.clientWidth+1');panel.screenshot(path=str(root/'build'/'compact-controls-mobile.png'))
+            open_settings(page);assert panel.evaluate('p=>p.scrollWidth<=p.clientWidth+1')
+            page.set_viewport_size({'width':1000,'height':768});print('PASS compact settings disclosure, caption-first order, keyboard access, no preference changes, desktop/mobile layout',flush=True)
             # Default preserves the old layout. Toggle shows native captions
             # immediately without touching the actual YouTube CC control.
             setting=page.get_by_role('checkbox',name='Show native captions')
@@ -92,6 +109,7 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             other=context.new_page()
             other.route('https://www.youtube.com/**',route)
             other.goto('https://www.youtube.com/watch?v=other')
+            open_settings(other)
             other_setting=other.get_by_role('checkbox',name='Show native captions')
             other.wait_for_function("document.querySelector('.sm-native-caption input')?.checked")
             other.evaluate("addCC()")
@@ -146,7 +164,7 @@ with tempfile.TemporaryDirectory(prefix='subtitle-captions-') as tmp:
             assert page.evaluate('ccClicks')==2
             # A fresh watch page with no CC control stops retrying after its deadline.
             page.goto('https://www.youtube.com/watch?v=fixture3')
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             page.wait_for_function("document.querySelector('.sm-native-caption input')?.checked")
             page.wait_for_function("document.querySelector('.sm-status').textContent.includes('No captions loaded')",timeout=12000)
             page.evaluate("addCC()")

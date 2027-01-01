@@ -125,6 +125,16 @@ The status shows the failing stage and a bounded error code; it never includes r
 
 Some private/current YouTube videos advertise caption URLs that return HTTP 200 with an empty body when fetched directly; the player itself adds client and proof-of-origin context. Smart Merge first reuses a successfully observed, verified native caption or reads its advertised URL. For an empty direct response, and only when audio/track association is verified, it serially asks the native player's existing caption selector to acquire the selected track (or reloads its currently selected track). It does not construct authentication tokens, copy tokens across tracks, download media, or send text to AI until both subtitle sources are ready. Temporary native responses are isolated from the original caption panel; the exact prior native caption option is restored only while the same player/audio and extension-selected caption remain active. A user CC change, route/audio replacement, timeout, disabled native captions or unsupported player API aborts safely and leaves the original/explicit upload available. A bounded current-page cache keeps at most two observed tracks and 8 MiB of text; no signed URLs or source payload are persisted. If automatic acquisition cannot complete, choose the needed native YouTube CC track in Original mode, then select Smart Merge again, or upload an SRT/VTT file.
 
+### Compact caption controls
+
+The subtitle and its translation appear above the control footer. **Settings**
+expands the native captions, CC mode, listening and translation fields below
+the subtitle; these settings are closed by default on a fresh page. Playback
+navigation and Transcript stay accessible, as do the active Smart Merge
+**Change** and **Download SRT** actions. Smart Merge progress and review controls
+remain independent of the Settings disclosure. Opening or closing Settings does
+not change preferences, playback, cache state or provider requests.
+
 ### Download Smart Merge subtitles
 
 Once Smart Merge is active, click **Download SRT** next to **Change** to save

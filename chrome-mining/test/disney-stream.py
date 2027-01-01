@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 
 root = Path(__file__).resolve().parents[2]
 origin = "https://www.disneyplus.com"
@@ -106,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix="subtitle-mine-disney-") as tmp:
             context.route("**/*", route)
             page.goto(watch)
             page.wait_for_function("document.querySelector('#film').readyState>=2", timeout=15000)
-            page.wait_for_selector("#subtitle-mine-bar")
+            page.wait_for_selector("#subtitle-mine-bar");open_settings(page)
             line = page.locator(".sm-line")
             page.wait_for_function("document.querySelector('.sm-line').textContent==='Das ist mein Haus.'")
             assert "Live caption fragment" in page.locator(".sm-title").inner_text()
