@@ -90,7 +90,8 @@
           pastFailures.has(item.cue)?'Local AI could not translate this caption.':'Waiting for translation.';
         setText(item.body,text||pending);setText(item.origin,label);
         item.body.classList.toggle('sm-pending',!text);
-        if(item.origin.hidden!==!label)item.origin.hidden=!label;
+        const hideOrigin=!T.showOriginBadge(prefs.mode,label);
+        if(item.origin.hidden!==hideOrigin)item.origin.hidden=hideOrigin;
         if(item.row.hidden)item.row.hidden=false;
       }
     }
@@ -104,7 +105,8 @@
     function render(text,label='',canPrepare=false){
       if(!row)return;
       setText(body,text);setText(origin,label);
-      if(origin.hidden!==!label)origin.hidden=!label;
+      const hideOrigin=!T.showOriginBadge(prefs.mode,label);
+      if(origin.hidden!==hideOrigin)origin.hidden=hideOrigin;
       if(prepare.hidden!==!canPrepare)prepare.hidden=!canPrepare;
       setText(prepare,prefs.mode==='online'?'Retry online AI':'Prepare local AI');
       const title=prefs.mode==='online'?'Retry the configured online AI provider':'Download or initialize Chrome local AI';

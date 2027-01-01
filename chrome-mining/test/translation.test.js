@@ -6,6 +6,16 @@ test('settings default off and restrict language/mode',()=>{
   assert.deepEqual(T.settings({mode:'auto',target:'vi-VN',source:'DE'}),{mode:'auto',target:'vi',source:'de'});
   assert.deepEqual(T.settings({mode:'other',target:'malicious',source:'unknown'}),{mode:'off',target:'en',source:''});
 });
+test('provider badges are redundant only when the selected fixed mode already identifies that source',()=>{
+  assert.equal(T.showOriginBadge('online','Online AI'),false);
+  assert.equal(T.showOriginBadge('local','Local AI'),false);
+  assert.equal(T.showOriginBadge('site','Site captions'),false);
+  assert.equal(T.showOriginBadge('auto','Site captions'),true);
+  assert.equal(T.showOriginBadge('auto','Local AI'),true);
+  assert.equal(T.showOriginBadge('online','Site captions'),true);
+  assert.equal(T.showOriginBadge('site','Local AI'),true);
+  for(const mode of ['off','auto','site','local','online'])assert.equal(T.showOriginBadge(mode,''),false);
+});
 test('site translation uses source interval, not current playback in a held gap',()=>{
   const rows=[{start:0,end:2,text:'First'},{start:2,end:4,text:'Second'},{start:5,end:7,text:'Third'}];
   assert.equal(T.aligned(rows,{start:1,end:3}),'First Second');

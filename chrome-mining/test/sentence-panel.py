@@ -106,6 +106,10 @@ with tempfile.TemporaryDirectory(prefix='sm-sentence-panel-') as tmp:
                 page.wait_for_function("v=>document.querySelector('[aria-label=\"Translation\"]').value===v",arg=name)
             def translated(indexes,expected_texts):
                 page.wait_for_function("""v=>Array.from(document.querySelectorAll('.sm-sentence-translation-text,.sm-translation-text'),x=>x.textContent).join('|')===v.join('|')""",arg=[expected_texts[i] for i in indexes])
+            def source_badges(label,visible,count):
+                badges=page.locator('#subtitle-mine-bar .sm-translation-origin');assert badges.count()==count
+                assert badges.all_text_contents()==[label]*count
+                assert page.locator('#subtitle-mine-bar .sm-translation-origin:visible').count()==(count if visible else 0)
             seek(.7);play();paused(0)
             expected([0])
             page.locator('#subtitle-mine-bar').focus();page.keyboard.press('Space');active(1);expected([1]);paused(2)
@@ -113,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix='sm-sentence-panel-') as tmp:
                 assert lines()==[texts[2]],lines()
                 print('Baseline repro: held sentence displays final chunk only:',lines())
             else:
-                expected([1,2]);translated([1,2],translations)
+                expected([1,2]);translated([1,2],translations);source_badges('Site captions',False,2)
                 if args.screenshot:page.locator('#subtitle-mine-bar').screenshot(path=str(args.screenshot))
                 assert len(site_calls)==1,site_calls
                 # Steady held playback must not reconstruct rows or request
@@ -144,14 +148,14 @@ with tempfile.TemporaryDirectory(prefix='sm-sentence-panel-') as tmp:
                 page.keyboard.press('Space');active(3);expected([3]);active(4);expected([3,4]);active(5);expected([3,4,5]);active(6);expected([4,5,6]);paused(7);expected([5,6,7])
                 translated([5,6,7],translations)
                 # Switch translation after the sentence completed; every visible chunk gets the new target.
-                translate('online','fr');translated([5,6,7],['Online fr: '+t for t in texts])
+                translate('online','fr');translated([5,6,7],['Online fr: '+t for t in texts]);source_badges('Online AI',False,3)
                 assert worker.evaluate('maxPending')==1
-                translate('local','en');translated([5,6,7],['Local en: '+t for t in texts])
+                translate('local','en');translated([5,6,7],['Local en: '+t for t in texts]);source_badges('Local AI',False,3)
                 assert page.evaluate('document.documentElement.dataset.localPending')=='1'
                 # Auto uses native translations when present, then the same serial
                 # local engine for all selected rows if the site has no target track.
-                translate('auto','vi');translated([5,6,7],['Local vi: '+t for t in texts])
-                translate('auto','en');translated([5,6,7],translations)
+                translate('auto','vi');translated([5,6,7],['Local vi: '+t for t in texts]);source_badges('Local AI',True,3)
+                translate('auto','en');translated([5,6,7],translations);source_badges('Site captions',True,3)
                 # Disable while an uncached online batch is in flight: no late content.
                 translate('online','es')
                 page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Translating with online AI.'")
