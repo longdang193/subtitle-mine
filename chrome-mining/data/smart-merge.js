@@ -1,6 +1,6 @@
 // Local, source-grounded alignment. AI never receives or creates timings.
 (() => {
-  const version='smart-merge-v4-evidence',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
+  const version='smart-merge-v5-adjacent',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
   const supported=new Set(['en','de','vi','es','fr','it','pt','nl','ja','ko','zh','ru','pl','ar','tr']);
   const unsafe=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
   const nativeText=(x,max)=>typeof x==='string'&&x.length<=max&&!unsafe.test(x);
@@ -114,6 +114,7 @@
     const ordered=resolved.every((x,k)=>k===0||x.leftIndex>resolved[k-1].leftIndex);
     const resolvedPrimary=new Set(ordered?resolved.map(x=>x.leftIndex):[]),resolvedSupport=new Set(ordered?resolved.map(x=>x.rightIndex):[]);
     const agreed=verified&&ordered&&['de','en'].includes(language)?new Map(resolved.map(x=>[x.leftIndex,x])):null,aliases=agreed?verifiedAliases(glossary):null,contradictions=agreed?[nearbyIndex(a),nearbyIndex(b)]:null;
+    const agreedBySupport=agreed?new Map([...agreed.values()].map(x=>[x.rightIndex,x])):null,adjacent=[];
     const adjusted=b.map((r,k)=>{const proven=localOffset(align,r),offset=proven??0;return {...r,sourceIndex:k,locallyAligned:proven!==null,start:r.start+offset,end:r.end+offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+offset}))}:{})}}).sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex);
     const sameText=new Map();for(const r of a){const key=norm(r.text);if(!sameText.has(key))sameText.set(key,[]);sameText.get(key).push(r.start)}
     function nearbyDuplicate(x){const times=sameText.get(norm(x.text))||[];let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<x.start-10)lo=mid+1;else hi=mid}return lo<times.length&&times[lo]<=x.end+10}
@@ -135,6 +136,10 @@
         for(const other of existing.slice(1)){other.merged=true;group.support.push(...other.support);for(const h of other.primary){group.primary.add(h);owner.set(h,group)}}
         for(const h of hits){group.primary.add(h);owner.set(h,group)}group.support.push(x);continue;
       }
+        // A non-overlapping near-touch alternative can still be the same
+        // fragment, but only with a uniquely bounded and lexical source pair.
+        // Defer assignment until overlap groups are complete.
+        if(agreedBySupport&&x.locallyAligned){const pair=adjacentAlternative(a,b,x,agreedBySupport,language,contradictions);if(pair)adjacent.push(pair)}
         // Missing captions require several reliable matching timing anchors and
         // must fit wholly in a genuine gap. Use only a source cue's own time.
         if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&clearGap(x.start,x.end))
@@ -147,7 +152,11 @@
       const text=rows.map(r=>r.text).join(' ');if(text.length>1200)continue;
       if(hits.length===1){const h=hits[0],p=a[h],coverage=rows.reduce((n,x)=>n+Math.max(0,Math.min(p.end,x.end)-Math.max(p.start,x.start)),0);
         if(coverage<(p.end-p.start)*.65)continue;out[h].support=text;out[h].reason=rows.length>1?'split':'matched';
-        if(agreed&&rows.length===1){const evidence=independentNameEvidence(a,b,h,first,agreed,language,aliases,contradictions);if(evidence)out[h].evidence=evidence}
+        if(agreed&&rows.length===1){
+          const expansion=first.locallyAligned&&adjacentAlternative(a,b,first,agreedBySupport,language,contradictions);
+          if(expansion&&expansion.h===h){out[h].supportRow=expansion.supportRow;out[h].evidence=expansion.evidence;out[h].reason='source-expansion'}
+          else {const evidence=independentNameEvidence(a,b,h,first,agreed,language,aliases,contradictions);if(evidence)out[h].evidence=evidence}
+        }
         continue;
       }
       const parts=hits.map(h=>a[h].text.match(/\S+/gu)||[]),tokens=text.match(/\S+/gu)||[],joined=parts.flat();
@@ -165,6 +174,10 @@
         let at=0;for(let k=0;k<hits.length;k++){const p=a[hits[k]],candidate=tokens.slice(at,at+parts[k].length).join(' ');if(!safeAutomatic(p.text,candidate,candidate))return false;for(let n=0;n<parts[k].length;n++){const q=owners[at++];if(Math.min(p.end,q.end)-Math.max(p.start,q.start)<=.08)return false}}return true;
       };
       if(sameLength&&safeRegroup()){let cursor=0;for(let k=0;k<hits.length;k++){const h=hits[k];out[h].support=tokens.slice(cursor,cursor+parts[k].length).join(' ');out[h].reason='split';cursor+=parts[k].length}}
+    }
+    for(const {h,supportRow,evidence} of adjacent){
+      if(owner.has(h)||out[h].support)continue;
+      out[h].support=supportRow.text;out[h].supportRow=supportRow;out[h].reason='source-expansion';out[h].evidence=evidence;
     }
     return {align,rows:out.sort((x,y)=>x.start-y.start||x.id-y.id)};
   }
@@ -240,7 +253,7 @@
     return rows.map(r=>end=Math.max(end,r.end));
   }
   function oldVariantNearby(rows,ends,index,oldToken){
-    const target=rows[index],folded=contradictionFold(oldToken);
+    const target=rows[index],folded=new Set((Array.isArray(oldToken)?oldToken:[oldToken]).map(contradictionFold));
     // Search the entire time window, not a fixed number of neighbor indexes.
     // Prefix max end also finds earlier long overlapping cues. If a pathological
     // dense window exceeds the work bound, abstain rather than skip evidence.
@@ -251,8 +264,61 @@
     if(lo-from>128)return true;
     for(let k=from;k<lo;k++){
       if(k===index)continue;const r=rows[k];if(Math.max(target.start-r.end,r.start-target.end)>10)continue;
-      if(wordsOnly(r.text).some(word=>contradictionFold(word)===folded))return true;
+      if(wordsOnly(r.text).some(word=>folded.has(contradictionFold(word))))return true;
     }return false;
+  }
+  // Only surface a near-touch earlier source when a complete, uniquely
+  // delimited fragment corresponds closely, not merely a nearby sentence.
+  // Ordinary distinct adjacent dialogue remains out of the candidate set.
+  function closeLongCompound(a,b){
+    if(a===b||Math.min(a.length,b.length)<12||Math.max(a.length,b.length)>40||Math.abs(a.length-b.length)>2)return false;
+    let prefix=0;while(prefix<Math.min(a.length,b.length)&&a[prefix]===b[prefix])prefix++;
+    if(prefix<8||prefix<Math.ceil(Math.min(a.length,b.length)*.6))return false;
+    const x=a.slice(prefix),y=b.slice(prefix);let prev=Array.from({length:y.length+1},(_,i)=>i);
+    for(let i=0;i<x.length;i++){const next=[i+1];for(let j=1;j<=y.length;j++)next.push(Math.min(next[j-1]+1,prev[j]+1,prev[j-1]+Number(x[i]!==y[j-1])));prev=next}
+    return prev.at(-1)<=2;
+  }
+  function adjacentAlternative(a,b,other,agreed,language,contradictions){
+    const k=other.sourceIndex,left=agreed.get(k-1),right=agreed.get(k+1),q=b[k];
+    if(!left||!right||right.leftIndex!==left.leftIndex+2)return null;
+    const h=left.leftIndex+1,p=a[h],before=a[h-1],after=a[h+1],beforeSupport=b[k-1],afterSupport=b[k+1],offset=other.start-q.start;
+    const gap=p.start-other.end,overlap=Math.min(p.end,other.end)-Math.max(p.start,other.start),duration=other.end-other.start,primaryDuration=p.end-p.start;
+    const sameSpan=Math.abs(p.start-other.start)<=.2&&Math.abs(p.end-other.end)<=.2&&overlap>=.9*Math.max(duration,primaryDuration);
+    if(!sameSpan&&(gap<0||gap>.25)||duration>6||primaryDuration>6||duration>3*primaryDuration||contradictions[0][h-1]>Math.min(other.start,p.start)||contradictions[1][k-1]>q.start||other.start<0||other.end<=other.start||before.end>other.start||Math.max(p.end,other.end)>after.start||beforeSupport.end>q.start||q.end>afterSupport.start||p.start-before.end>10||after.start-p.end>10||q.start-beforeSupport.end>10||afterSupport.start-q.end>10||Math.abs(left.d-offset)>.18||Math.abs(right.d-offset)>.18)return null;
+    if(factBearing(p.text,language)||factBearing(q.text,language))return null;
+    const old=norm(p.text).split(' '),next=norm(q.text).split(' '),extra=next.length-old.length;
+    // Only the very narrow spoken pattern `interjection, content noun, ...`
+    // qualifies for a leading expansion. Generic discourse such as `yes,
+    // exactly, ...` is common in distinct back-to-back utterances.
+    const lead=language==='de'?/^(?:Ah|Ach|Oh|Aha),\s+(\p{Lu}[\p{Ll}\p{M}]{3,15}),\s+/u:/^(?:Ah|Oh|Aha),\s+(\p{L}[\p{L}\p{M}]{3,15}),\s+/u;
+    const leading=lead.exec(q.text),content=leading?.[1];
+    if(old.length<2||old.length>10||extra!==2||!content||/^(?:genau|natürlich|okay|richtig|morgen|heute|gestern|wirklich|ja|well|right|exactly|really|okay|sure|today|tomorrow|yesterday)$/iu.test(content)||next.some(w=>!plainWord.test(w)))return null;
+    let changed=-1,common=false;
+    for(let i=0;i<old.length;i++){const word=next[i+extra];if(old[i]===word){if(word.length>=4)common=true;continue}if(changed>=0||!closeLongCompound(old[i],word)||protectedNameWord(old[i],language)||protectedNameWord(word,language))return null;changed=i}
+    if(!common||changed<0)return null;
+    // Normalized tokens establish lexical correspondence, but they must not
+    // authorize changed punctuation or ambiguous pronoun capitalization.
+    const shape=t=>identity(t).match(/[\p{L}\p{M}]+|[^\p{L}\p{M}]+/gu)||[],pParts=shape(p.text),qParts=shape(q.text.slice(leading[0].length));
+    if(pParts.length!==qParts.length)return null;
+    let lexicalAt=0;
+    for(let i=0;i<pParts.length;i++){
+      const x=pParts[i],y=qParts[i];if(!plainWord.test(x)){if(x!==y)return null;continue}
+      if(!plainWord.test(y))return null;
+      if(lexicalAt===changed){if(!/^\p{Lu}?[\p{Ll}\p{M}]+$/u.test(x)||!/^\p{Lu}?[\p{Ll}\p{M}]+$/u.test(y)||/^\p{Lu}/u.test(x)!==/^\p{Lu}/u.test(y))return null}
+      else if(x!==y&&!(lexicalAt===0&&x.toLowerCase()===y&&/^(?:mein(?:e|en|em|er|es)?|dein(?:e|en|em|er|es)?|unser(?:e|en|em|er|es)?|der|die|das|den|dem|des|my|your|our|the)$/u.test(y)))return null;
+      lexicalAt++;
+    }
+    if(lexicalAt!==old.length)return null;
+    let prefix=0;while(prefix<Math.min(old[changed].length,next[changed+extra].length)&&old[changed][prefix]===next[changed+extra][prefix])prefix++;
+    const variants=[old[changed],next[changed+extra]];
+    // The common prefix may contain the first letters of a compound suffix
+    // (Lieblingsge-wicht vs Lieblingsge-richt). Include a few preceding
+    // characters in the suffix veto rather than guessing a dictionary split.
+    for(let i=Math.max(0,prefix-3);i<=prefix;i++){const tail=old[changed].slice(i);if(tail.length>=4)variants.push(tail)}
+    if(oldVariantNearby(a,contradictions[0],h,variants)||oldVariantNearby(b,contradictions[1],k,variants))return null;
+    const excerpts=[before.text,after.text].map(identity);if(excerpts.some(t=>!nativeText(t,160)||t.isWellFormed?.()===false))return null;
+    const {sourceIndex,locallyAligned,...supportRow}=other;
+    return {h,supportRow,evidence:{before:excerpts[0],after:excerpts[1]}};
   }
   function independentNameEvidence(a,b,h,other,agreed,language,aliases,contradictions){
     const p=a[h],q=b[other.sourceIndex],primary=identity(p.text),support=identity(q.text);
@@ -312,13 +378,26 @@
     const a=norm(primary||support).split(' '),b=norm(text).split(' ');if(a.length!==b.length)return false;
     let changes=0;for(let i=0;i<a.length;i++){if(a[i]===b[i])continue;if(++changes>2||!oneEdit(a[i],b[i])||/\d/u.test(a[i]+b[i])||protectedWords.test(a[i])||protectedWords.test(b[i]))return false}return true;
   }
+  function singleTrackProposal(primary,text,language){
+    if(!['de','en'].includes(language)||!primary||!text||primary===text||factBearing(primary,language)||factBearing(text,language))return false;
+    const words=t=>Array.from(t.matchAll(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu),m=>m[0]);
+    const a=words(primary),b=words(text);if(a.length!==b.length)return false;
+    const changes=a.reduce((n,w,i)=>w===b[i]?n:[...n,i],[]);if(changes.length!==1)return false;
+    const k=changes[0],x=a[k],y=b[k];if(Math.min(x.length,y.length)<3||!plainWord.test(x)||!plainWord.test(y)||/^\p{Lu}/u.test(x)!==/^\p{Lu}/u.test(y)||protectedNameWord(x,language)||protectedNameWord(y,language))return false;
+    // Whole-text raw edit: no punctuation, spacing, separate case or word
+    // boundary change. NFC is only for the fact screen, not rewrite authority.
+    let left=0,right=0;while(left<Math.min(primary.length,text.length)&&primary[left]===text[left])left++;
+    while(left+right<Math.min(primary.length,text.length)&&primary[primary.length-1-right]===text[text.length-1-right])right++;
+    const old=primary.slice(left,primary.length-right),next=text.slice(left,text.length-right);
+    return Math.max(old.length,next.length)===1&&(!old||/^\p{L}$/u.test(old))&&(!next||/^\p{L}$/u.test(next));
+  }
   function batches(rows,reviewAll=false,contextLength=0){const out=[];let batch=[],length=0;
     for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||(!reviewAll&&(!support||equivalent(primary,support))))continue;
       if(!nativeText(primary,1200)||!nativeText(support,1200))continue;
       const size=primary.length+support.length;if(batch.length>=8||length+size+contextLength>6000){out.push(batch);batch=[];length=0}batch.push({id:r.id,primary,support});length+=size;
     }if(batch.length)out.push(batch);return out;
   }
-  function apply(rows,items,batch,corroborated=new Set()){
+  function apply(rows,items,batch,corroborated=new Set(),language=''){
     if(!Array.isArray(items)||items.length!==batch.length)return false;
     const byId=new Map(batch.map(x=>[x.id,x])),seen=new Set(),proposals=[];
     for(const item of items){
@@ -327,14 +406,14 @@
       if(item.decision==='primary'&&(!x.primary||proposal!==x.primary))return false;
       if(item.decision==='review'&&proposal!==(x.primary||x.support))return false;
       if(item.decision==='support'&&(proposal!==x.support||!proposal))return false;
-      if(item.decision==='corrected'&&!(proposal===x.primary||proposal===x.support||boundedCorrection(x.primary,x.support,proposal)))proposal='';
+      if(item.decision==='corrected'&&!(proposal===x.primary||proposal===x.support||(x.support?boundedCorrection(x.primary,x.support,proposal):singleTrackProposal(x.primary,proposal,language))))proposal='';
       if(item.decision==='review'&&proposal!==x.primary&&proposal!==x.support&&!boundedCorrection(x.primary,x.support,proposal))proposal='';
       proposals.push({id:item.id,x,proposal,decision:item.decision});
     }
     const rowById=new Map(rows.map(r=>[r.id,r]));
     for(const {id,x,proposal,decision} of proposals){const r=rowById.get(id);if(!r)continue;
       if(decision!=='primary'&&decision!=='review'&&proposal&&safeAutomatic(x.primary,x.support,proposal)&&!equivalent(x.primary,proposal)){r.text=proposal;continue}
-      if(decision==='support'&&proposal===x.support&&r.primary?.text===x.primary&&r.support===x.support&&r.evidence&&corroborated.has(id)){r.text=proposal;continue}
+      if(decision==='support'&&proposal===x.support&&r.primary?.text===x.primary&&r.support===x.support&&r.evidence&&corroborated.has(id)){setRowText(r,proposal);continue}
       // Keep the original automatically. Offer a review only if there is a
       // distinct, attributable alternative, not a task to confirm the original.
       if(proposal&&!equivalent(x.primary,proposal)||x.support&&!equivalent(x.primary,x.support))r.review={proposal,reason:'Optional: compare the alternative after listening. Original retained.'};
@@ -360,6 +439,11 @@
     return [r.support,r.review.proposal].some(t=>t&&!equivalent(primary,t));
   }
   function pruneReviews(rows){for(const r of rows)if(r.review&&!actionableReview(r))delete r.review;return rows}
+  function setRowText(r,text){
+    r.text=text;if(r.reason!=='source-expansion')return;
+    const source=text===r.supportRow?.text?r.supportRow:r.primary;
+    if(source){r.start=source.start;r.end=source.end}
+  }
   function materialize(rows){return rows.map(r=>{
     if(r.primary&&r.text===r.primary.text)return r.primary;
     if(r.supportRow&&r.text===r.supportRow.text)return r.supportRow;
@@ -370,5 +454,5 @@
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,batchContext,apply,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
 })();

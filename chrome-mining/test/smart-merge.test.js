@@ -172,8 +172,10 @@ test('meaning-changing case and punctuation remain model-eligible and optional u
    assert.ok(p.rows[0].review);assert.ok(M.actionableReview(p.rows[0]));assert.equal(p.rows[0].support,b);
  }
  const single=M.plan([row(1,3,'Wir essen Oma.')],[]),batch=M.batches(single.rows,true)[0];
- assert.ok(M.apply(single.rows,[{id:0,decision:'corrected',text:'Wir essen, Oma.'}],batch));
- assert.ok(M.actionableReview(single.rows[0]));assert.equal(single.rows[0].text,'Wir essen Oma.');
+ assert.ok(M.apply(single.rows,[{id:0,decision:'corrected',text:'Wir essen, Oma.'}],batch,new Set(),'de'));
+ // A punctuation change without any second source is no longer a valid
+ // proposal; explicit two-source alternatives above remain reviewable.
+ assert.equal(M.actionableReview(single.rows[0]),false);assert.equal(single.rows[0].text,'Wir essen Oma.');
 });
 
 test('split-equivalence preserves meaningful punctuation and case, skipping only true NFC/whitespace matches',()=>{
@@ -312,4 +314,39 @@ test('normalized negation and unit words veto contextual names; ordinary contrac
  for(const word of ['unmo\u0308glich','ｎｉｃｈｔ','fünf m','Ein Liter']){const tail=' am Seil '+word+'.',f=contextualNameFixture({primary:'Wir treffen Herrn Rob Hol'+tail,support:'Wir treffen Herrn Rob Hall'+tail,before:'Ich glaube, wir treffen Herrn Rob Hall'+tail,after:'Wie gesagt, wir treffen Herrn Rob Hall'+tail});assert.equal(decideContextual(f).corroborated.size,0,word)}
  for(const word of ["won't","won’t","five m","five cm"]){const tail=' at the shelter '+word+'.',f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,0,word)}
  for(const word of ["I'm","I’m"]){const tail=' at the shelter and '+word+' ready.',f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,1,word)}
+});
+
+
+// Synthetic surrounding dialogue and timing reproduce only the supplied
+// conflicting cue strings. No private video capture or paid call is needed.
+function expansionFixture({primary='Mein Lieblingsmesser.',support='Ah, Nudeln, mein Lieblingsessen.',primaryStart=8.1,primaryEnd=9.1,supportStart=6,supportEnd=8,verified=true,language='de',before='Die Gäste essen heute.',after='Dann räumen wir den Tisch.',supportBefore=before,supportAfter=after,extraPrimary=[],extraSupport=[]}={}){
+ const p=[row(1,2,'Wir warten schon.'),row(3,4,before),row(primaryStart,primaryEnd,primary),row(12,13,after),row(15,16,'Der Abend endet.'),...extraPrimary].sort((a,b)=>a.start-b.start);
+ const s=[row(1,2,'Wir warten schon.'),row(3,4,supportBefore),{...row(supportStart,supportEnd,support),words:[{text:support,time:supportStart}]},row(12,13,supportAfter),row(15,16,'Der Abend endet.'),...extraSupport].sort((a,b)=>a.start-b.start);
+ const result=M.plan(p,s,{verified,language}),target=result.rows.find(x=>x.primary?.text===primary),batch=M.batches(result.rows).flat().filter(x=>x.id===target.id);return {p,s,result,target,batch};
+}
+function decideExpansion(f,decision='support',base='Video title: Fictional dinner'){
+ const context=M.batchContext(base,f.result.rows,f.batch);
+ if(f.batch.length)assert.ok(M.apply(f.result.rows,f.batch.map(x=>({id:x.id,decision,text:decision==='support'||decision==='corrected'?x.support:x.primary})),f.batch,context.corroborated,'de'));
+ return context;
+}
+test('exact support expansion reaches AI and renders only once with observed source timing and word anchors',()=>{
+ for(const opts of [{},{primaryStart:6,primaryEnd:8},{primaryStart:6.05,primaryEnd:8.05}]){
+  const f=expansionFixture(opts),original=f.target.primary;assert.equal(f.target.reason,'source-expansion');assert.equal(f.batch.length,1);assert.deepEqual(M.materialize(f.result.rows).find(r=>r.text===original.text),original);
+  const ctx=decideExpansion(f);assert.equal(ctx.corroborated.size,1);assert.match(ctx.context,/Die Gäste essen heute/);assert.equal(f.target.start,6);assert.equal(f.target.end,8);
+  const result=M.materialize(f.result.rows);assert.equal(result.filter(r=>r.text.includes('Lieblingsessen')).length,1);assert.equal(result.filter(r=>r.text.includes('Lieblingsmesser')).length,0);assert.deepEqual(result.find(r=>r.text.includes('Lieblingsessen')),f.s[2]);assert.equal(f.target.review,undefined);
+ }
+});
+test('source expansion fails closed: ambiguous neighboring dialogue, unsupported timing or facts',()=>{
+ const cases=[{verified:false},{language:'fr'},{primaryStart:8.26},{supportStart:9.2,supportEnd:11.2},{supportStart:4.2,supportEnd:8},{supportBefore:'Die Gäste gehen heute.'},{supportAfter:'Dann schlafen wir.'},
+ {primary:'Ah, Messer, mein Lieblingsmesser.'},{primary:'Mein Lieblingsmesser?'},{support:'Ah, Nudeln, mein Lieblingsessen!'},{primary:'Sie Lieblingsmesser.',support:'Ah, Nudeln, sie Lieblingsessen.'},{support:'Ah, Nudeln, dein Lieblingsessen.'},{support:'Ah, Nudeln, mein Lieblingsauto.'},{support:'Ja, genau, mein Lieblingsessen.',before:'Das Messer schneidet wirklich gut.',after:'Jetzt fehlt noch die Gabel.'},{support:'Ah, Nudeln, mein Lieblingsessen.',before:'Das Messer schneidet wirklich gut.'},{primary:'Mein Lieblingsgewicht.',support:'Ah, Nudeln, mein Lieblingsgericht.',before:'Das Gewicht ist wichtig bei der Waage.',after:'Die Waage zeigt mein ideales Gewicht.'},{support:'Heute habe ich mein Lieblingsessen.'},{support:'Ah, fünf Nudeln, mein Lieblingsessen.'},{support:'Nicht mein Lieblingsessen.'},{support:'Ah, Nudeln, mein Lieblingsessen. Nicht.'},
+ {extraPrimary:[row(4.5,5,'Hier noch ein Satz.')]},{extraSupport:[row(4.5,5,'Hier noch ein Satz.')]},{extraPrimary:[row(2.2,7,'Überlappender Satz.')]},
+ {before:'Das Lieblingsmesser war hier.'},{after:'Das Lieblingsessen war lecker.'},{support:'Ah, Nudeln, mein Lieblingsessen.',extraSupport:[row(4.5,5,'Mein Lieblingsessen schon.')]}];
+ for(const opts of cases){const f=expansionFixture(opts),original=f.target.primary.text;assert.equal(f.target.reason==='source-expansion',false,JSON.stringify(opts));decideExpansion(f);assert.equal(f.target.text,original,JSON.stringify(opts))}
+ for(const decision of ['review','primary','corrected']){const f=expansionFixture();decideExpansion(f,decision);assert.equal(f.target.text,f.target.primary.text);assert.equal(f.target.start,8.1)}
+ const over=expansionFixture();assert.equal(decideExpansion(over,'support','x'.repeat(990)).corroborated.size,0);assert.equal(over.target.text,over.target.primary.text);
+});
+test('absent-support AI correction is optional only for one alphabetic edit in DE/EN',()=>{
+ for(const [a,b,language,allowed] of [['Wir haben viel gelerent.','Wir haben viel gelernt.','de',true],['He was readdy.','He was ready.','en',true],['Wir haben viel gelerent.','Wir haben viel gelernt.','fr',false],['Wir haben viel gelerent.','Wir  haben viel gelernt.','de',false],['Wir haben viel gelerent.','Wir haben viel gelernt!','de',false],['Wir haben viel gelerent.','Wir haben viel Gelernt.','de',false],['Wir essen Oma.','Wir essen, Oma.','de',false],['Minus füfn.','Minus fünf.','de',false],['Wir sind unmöglih.','Wir sind unmöglich.','de',false],['Nein, wir leben.','Nein, wir kleben.','de',false],['Mein Lieblingsmesser.','Ah, Nudeln, mein Lieblingsessen.','de',false]]){
+  const p=M.plan([row(1,2,a)],[],{language}),batch=M.batches(p.rows,true)[0];assert.ok(M.apply(p.rows,[{id:0,decision:'corrected',text:b}],batch,new Set(),language));assert.equal(p.rows[0].text,a);assert.equal(M.actionableReview(p.rows[0]),allowed,JSON.stringify([a,b]));if(allowed)assert.equal(p.rows[0].review.proposal,b);
+ }
 });

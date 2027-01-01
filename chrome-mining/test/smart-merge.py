@@ -187,14 +187,21 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             if cached and any(len(e['result']['rows'])==1206 for e in cached['entries']):break
             page.wait_for_timeout(100)
           else:raise AssertionError('The 1206-cue reference was not preserved')
-          # Explicit reversed precedence still works, and reselecting it in the
-          # same tab reuses the distinct cache key without another provider call.
-          a.press('Home');a.press('ArrowDown');b.press('Home');b.press('ArrowDown');b.press('ArrowDown');active();assert paid()==before;seek(14.1);assert 'Lieblingsmesser' in line.inner_text()
-          mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before;assert 'Lieblingsmesser' in line.inner_text()
+          # With reversed precedence the strictly bracketed expansion is sent
+          # once to the mock native reviewer and keeps exact supporting timing.
+          a.press('Home');a.press('ArrowDown');b.press('Home');b.press('ArrowDown');b.press('ArrowDown');active();assert paid()==before+1;seek(12.4);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
+          request=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1)");assert request['items']==[{'id':3,'primary':'Mein Lieblingsmesser.','support':'Ah, Nudeln, mein Lieblingsessen.'}];assert 'Agreed nearby item 3' in request['context']
+          for _ in range(60):
+            cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
+            if cached and any(len(e['result']['rows'])==688 for e in cached['entries']):break
+            page.wait_for_timeout(100)
+          else:raise AssertionError('The corrected pair was not cached')
+          corrected=next(e['result']['rows'][3] for e in cached['entries'] if len(e['result']['rows'])==688);assert corrected['start']==12 and corrected['end']==13.5 and corrected['text']=='Ah, Nudeln, mein Lieblingsessen.'
+          mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+1;assert 'Lieblingsessen' in line.inner_text()
           # Previously cached edge gap from an identical ordered source pair:
           # project out only obsolete supporting ID when reusing; no paid call.
           worker.evaluate("""async()=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.result.rows.length===1206);e.result.rows.push({id:1209,start:13.6,end:14.5,text:'Mein Lieblingsmesser.',words:null,review:null});e.result.rows.sort((a,b)=>a.start-b.start||a.id-b.id);await chrome.storage.local.set({[k]:bucket})}""")
-          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(14.1);assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before and 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text();mode.press('Home');assert 'Lieblingsessen' in line.inner_text();print('PASS verified original ASR 1206 cues preserved over 688 manual; adjacent wrong cue excluded, explicit override respected, distinct ordered cache reused and legacy bad gap filtered without model calls',flush=True)
+          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(14.1);assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+1 and 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text();mode.press('Home');assert 'Lieblingsessen' in line.inner_text();print('PASS verified original ASR 1206 cues preserved over 688 manual; reversed primary corrected by one exact mock support choice with observed support timing, ordered cache reused and legacy bad gap filtered without model calls',flush=True)
         if source_priority_only:
           source_priority_regressions();assert not errors,errors;raise SystemExit(0)
         def review_load_regressions():
