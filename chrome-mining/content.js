@@ -13,7 +13,7 @@
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
   const translation=SubtitleMineTranslationUI.create(translationState,()=>transcript?.translationChanged());
-  const smartMerge=youtube?SubtitleMineSmartMergeUI.create({getState:()=>({id:watchId(),video:playerVideo,sourceKey:sourceTrackKey,lang:originalLang,raw:originalRaw,rawText:trackText,audioProof:originalProof,captionTime:cues[active]?.start,valid:!!liveContext()}),
+  const smartMerge=youtube?SubtitleMineSmartMergeUI.create({getState:()=>({id:watchId(),video:playerVideo,sourceKey:sourceTrackKey,lang:originalLang,raw:originalRaw,rawText:trackText,audioProof:originalProof,captionTime:cues[active]?.start,displayStart:cues[visibleStart()]?.start,displayEnd:cues[active]?.end,valid:!!liveContext()}),
     install:(raw,lang,key)=>setMergedTrack(raw,lang,key),restore:()=>{if(mergedKey&&originalRaw)setMergedTrack(originalRaw,originalLang,'')},seek:time=>{if(canSeek())seekIndex(SubtitleMine.displayedLine(cues,time))}}):null;
   function setMergedTrack(raw,lang,key){
     if(!youtube||!originalRaw)return;
@@ -389,7 +389,7 @@
     const index=valid?(listeningHeld!==null?heldListeningIndex():(streamMode==='fragment'?(cues.length?0:-1):SubtitleMine.displayedLine(cues,time))):-1,
       playing=valid?(streamMode==='fragment'?(streamShown?index:-1):(listeningHeld===null&&index>=0&&time<cues[index].end?index:-1)):-1;
     const start=sentencePanel.sample(cues,index,valid&&listeningMode==='sentence'&&streamMode!=='fragment');
-    if(index!==active||previousCues!==cues||start!==windowStart){active=index;windowStart=start;drag=null;selection=null;draw(ad)}
+    if(index!==active||previousCues!==cues||start!==windowStart){active=index;windowStart=start;drag=null;selection=null;draw(ad);smartMerge?.updateCoverage()}
     else if(index<0&&line.textContent!==idleText(ad))draw(ad);
     const held=active>=0&&playing!==active;
     const label=held?'Previous clickable subtitle':'Clickable subtitle';
