@@ -116,9 +116,25 @@ test('original caption provenance belongs to dispatch and response, not merely c
 });
 
 
-test('XHR provenance is captured at send rather than open and invalidated on response audio change',()=>{
+test('XHR provenance agrees at open, dispatch and response; changed audio cannot bless an old URL',()=>{
  let audio='A';const messages=[];class XHR{open(){}send(){}addEventListener(_,fn){this.load=fn}finish(text){this.status=200;this.responseType='text';this.responseText=caption(text);this.load()}}
  const box=vm.createContext({URL,Request,Response,TextDecoder,AbortController,setTimeout,clearTimeout,location:new URL('https://www.youtube.com/watch?v=fixture1'),XMLHttpRequest:XHR,fetch:async()=>response(''),postMessage:d=>messages.push(d),addEventListener(){},SubtitleMineCaptionProvenance:()=>({audioKey:'de.'+audio,trackKey:'manual'})});box.window=box;vm.runInContext(hook,box);
  const xhr=new XHR(),url='https://www.youtube.com/api/timedtext?v=fixture1&lang=de&fmt=json3';xhr.open('GET',url);audio='B';xhr.send();audio='A';xhr.finish('B response');assert.equal(messages.at(-1).audioProof,null);
- xhr.open('GET',url);audio='B';xhr.send();xhr.finish('B response verified');assert.equal(messages.at(-1).audioProof.audioKey,'de.B');
+ xhr.open('GET',url);audio='B';xhr.send();xhr.finish('old request dispatched under B');assert.equal(messages.at(-1).audioProof,null);
+ xhr.open('GET',url);xhr.send();xhr.finish('B response verified');assert.equal(messages.at(-1).audioProof.audioKey,'de.B');
+});
+
+
+test('actual caption hook and catalog reject an A request dispatched under active B',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location=new URL(origin+'/watch?v=fixture1'),address=origin+'/api/timedtext?v=fixture1&lang=de&stream=';
+ let stream='A';const messages=[];
+ const player={matches:()=>false,getAudioTrack:()=>({id:'de.'+stream,languageCode:'de'}),getAvailableAudioTracks:()=>[{id:'de.A'},{id:'de.B'}],getPlayerResponse:()=>({videoDetails:{videoId:'fixture1'},captions:{playerCaptionsTracklistRenderer:{audioTracks:[{audioTrackId:'de.'+stream,captionTrackIndices:[0]}],captionTracks:[{vssId:'.de',languageCode:'de',baseUrl:address+stream}]}}})};
+ class XHR{open(_,url){this.url=url}addEventListener(_,fn){this.load=fn}send(){this.status=200;this.responseType='text';this.responseText=caption('Original '+new URL(this.url).searchParams.get('stream'));this.load()}}
+ const box=vm.createContext({URL,Request,Response,TextDecoder,AbortController,setTimeout,clearTimeout,location,XMLHttpRequest:XHR,document:{querySelector:()=>player,addEventListener(){}},fetch:async url=>response(caption('Original '+new URL(url).searchParams.get('stream'))),postMessage:d=>messages.push(d),addEventListener(){}});
+ box.window=box;vm.runInContext(source,box);vm.runInContext(hook,box);
+ const xhr=new XHR();xhr.open('GET',address+'A');stream='B';xhr.send();
+ assert.match(messages.at(-1).text,/Original A/);assert.equal(messages.at(-1).audioProof,null);
+ await box.fetch(address+'A');await tick();assert.match(messages.at(-1).text,/Original A/);assert.equal(messages.at(-1).audioProof,null);
+ xhr.open('GET',address+'B&fmt=json3&pot=fixture-token');xhr.send();
+ assert.match(messages.at(-1).text,/Original B/);assert.ok(messages.at(-1).audioProof.audioKey.includes('de.B'));assert.ok(!JSON.stringify(messages.at(-1)).includes('fixture-token'));
 });

@@ -7,6 +7,14 @@
   const baseLanguage=x=>typeof x==='string'&&/^[a-z]{2}(?:[-_][a-z0-9]{2,8})*$/i.test(x)?x.slice(0,2).toLowerCase():'';
   const bounded=(x,n)=>typeof x==='string'?x.slice(0,n):'';
   const sourceIdentity=url=>JSON.stringify(['v','lang','kind','name','id'].map(k=>(url.searchParams.get(k)||'').slice(0,100)));
+  // The five-field key is useful for translation/cache compatibility but
+  // is not proof of track identity: audio-specific query fields can differ.
+  // Match the complete advertised URL, excluding only the requested format
+  // and proof-of-origin authentication token. Unknown parameters stay bound.
+  function trackBinding(url){
+    const bound=new URL(url.href);bound.hash='';bound.searchParams.delete('fmt');bound.searchParams.delete('pot');bound.searchParams.sort();
+    return bound.href;
+  }
   const visibleName=x=>bounded(x?.simpleText||x?.runs?.map(r=>r?.text||'').join(''),150);
   function playerContext(fallback){
     const videoId=id(),player=document.querySelector('#movie_player');if(!videoId||!player||player.matches('.ad-showing,.ad-interrupting'))return null;
@@ -48,7 +56,7 @@
   window.SubtitleMineCaptionProvenance=url=>{
     const context=playerContext(url.searchParams.get('lang'));if(!context?.audioVerified||url.origin!==origin||url.searchParams.get('v')!==context.videoId||baseLanguage(url.searchParams.get('lang'))!==context.language)return null;
     const identity=sourceIdentity(url),matches=context.tracks.filter(t=>t.sourceIdentity===identity);
-    if(matches.length===1&&context.identityCounts.get(identity)===1)return {audioKey:context.audioKey,trackKey:matches[0].key};
+    if(matches.length===1&&context.identityCounts.get(identity)===1&&trackBinding(url)===trackBinding(new URL(matches[0].url)))return {audioKey:context.audioKey,trackKey:matches[0].key};
     // The existing original fallback is safe only when a known single audio
     // is active and no advertised track identity is available at all.
     if(!context.multi&&!context.tracks.length&&!context.identityCounts.size)return {audioKey:context.audioKey,trackKey:'current'};

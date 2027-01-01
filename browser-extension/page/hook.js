@@ -96,7 +96,7 @@
   const xhrContexts=new WeakMap();
   XMLHttpRequest.prototype.open = function (method, address) {
     const translated=trackUrl(address,true),url = trackUrl(address)||translated;
-    const order=url&&!translated?++requestOrder:0,record={url,translated,observed:null};
+    const order=url&&!translated?++requestOrder:0,record={url,translated,opened:url&&!translated?provenance(url):null,observed:null};
     xhrContexts.set(this,record);
     if(translated)originalOf(address);
     if (url) {
@@ -109,11 +109,12 @@
     }
     return open.apply(this, arguments);
   };
-  // open() configures the request; send() actually dispatches it. Bind
-  // provenance at dispatch rather than allowing a later audio change between
-  // open and send to bless the response as the previous stream.
+  // open() binds the configured URL to its source; send() must confirm
+  // that same association at actual dispatch. A previously configured URL
+  // may otherwise acquire the new audio's proof after an audio switch.
   if(typeof sendRequest==='function')XMLHttpRequest.prototype.send=function(){
-    const record=xhrContexts.get(this);if(record?.url&&!record.translated)record.observed=provenance(record.url);
+    const record=xhrContexts.get(this);
+    if(record?.url&&!record.translated){const live=provenance(record.url);record.observed=record.opened&&sameProof(record.opened,live)?live:null}
     return sendRequest.apply(this,arguments);
   };
 

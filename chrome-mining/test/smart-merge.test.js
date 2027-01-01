@@ -110,6 +110,14 @@ test('observed caption provenance accepts only verified unique catalog/audio ide
  const player={matches:()=>false,getAudioTrack:()=>id?{id,languageCode:'de'}:undefined,getAvailableAudioTracks:()=>available,getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw,audioTracks:groups}}})};const window={fetch(){},postMessage(){},addEventListener(){}};
  vm.runInNewContext(source,{URL,window,location,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});const proof=()=>window.SubtitleMineCaptionProvenance(url);
  const a=proof();assert.ok(a?.trackKey);id='de.B';groups=[{audioTrackId:'de.B',captionTrackIndices:[0]}];const b=proof();assert.ok(b);assert.notEqual(a.audioKey,b.audioKey);assert.equal(a.trackKey,b.trackKey);
+ // Coarse identities collide across an active-only catalog. Keep every
+ // query parameter except format and proof-of-origin authentication bound.
+ raw=[{...one,baseUrl:address+'&stream=B&extra=1'}];
+ assert.equal(window.SubtitleMineCaptionProvenance(new URL(address+'&stream=A&extra=1')),null);
+ assert.equal(window.SubtitleMineCaptionProvenance(new URL(address+'&stream=B&extra=2')),null);
+ assert.equal(window.SubtitleMineCaptionProvenance(new URL(address+'&stream=B&extra=1&extra=1')),null);
+ assert.ok(window.SubtitleMineCaptionProvenance(new URL(origin+'/api/timedtext?extra=1&stream=B&lang=de&v=fixture&fmt=json3&pot=fixture-proof')));
+ raw=[one];
  raw=[one,{...one,vssId:'.de.other',baseUrl:address+'&stream=A'}];assert.equal(proof(),null);raw=[one];id='';assert.equal(proof(),null);
  id='de.A';groups=[];available=[{id:'de.A'}];raw=[];assert.equal(proof()?.trackKey,'current');assert.equal(window.SubtitleMineCaptionProvenance(new URL('https://m.youtube.com/api/timedtext?v=fixture&lang=de')),null);
 });

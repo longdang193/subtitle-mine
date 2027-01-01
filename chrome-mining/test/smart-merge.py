@@ -78,6 +78,12 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             page.goto('https://www.youtube.com/watch?v=fixture7');page.wait_for_selector('#subtitle-mine-bar')
             page.evaluate("""window.stream='A';p.getAudioTrack=()=>({id:'de.'+stream,languageCode:'de'});p.getAvailableAudioTracks=()=>[{id:'de.A'},{id:'de.B'}];p.getPlayerResponse=()=>{const id='fixture7';return {videoDetails:{videoId:id,title:'Synthetic dual audio'},captions:{playerCaptionsTracklistRenderer:{audioTracks:[{audioTrackId:'de.'+stream,captionTrackIndices:[0,1]}],captionTracks:[{vssId:'.de',languageCode:'de',name:{simpleText:'German'},baseUrl:location.origin+'/api/timedtext?v='+id+'&lang=de&stream='+stream},{vssId:'a.de',languageCode:'de',kind:'asr',name:{simpleText:'German auto'},baseUrl:location.origin+'/api/timedtext?v='+id+'&lang=de&kind=asr&stream='+stream}]}}}};fetch('/api/timedtext?v=fixture7&lang=de&stream=A&fmt=json3')""")
             page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");before=paid();page.evaluate("stream='B'");mode.press('End');active();items=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1).items");print('Same-language switch payload primary:',items[0]['primary'],flush=True);assert items[0]['primary']=='Original B caption.';assert paid()==before+1
+            # A request configured under A and dispatched under B must not
+            # inherit B provenance just because the coarse URL key collides.
+            mode.press('Home');page.evaluate("stream='A';window.staleXHR=new XMLHttpRequest();staleXHR.open('GET','/api/timedtext?v=fixture7&lang=de&stream=A&fmt=json3');stream='B';staleXHR.send()")
+            page.wait_for_function("staleXHR.readyState===4")
+            page.wait_for_timeout(300);before=paid();beforeSource=len(requests);mode.press('End');active(True)
+            assert any('stream=B' in u and 'kind=asr' not in u for u in requests[beforeSource:]);assert paid()==before
             # Delayed old response dispatched on A resolves under B. It must not
             # inherit B provenance, even if exact advertised keys match.
             mode.press('Home');page.evaluate("stream='A';void fetch('/api/timedtext?v=fixture7&lang=de&stream=A&hold=1&fmt=json3')");page.wait_for_function('true');
