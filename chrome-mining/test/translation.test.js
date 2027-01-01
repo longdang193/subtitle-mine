@@ -93,3 +93,43 @@ test('site alignment cache shares identical intervals, misses and replacements w
   assert.equal(T.aligned(large,{start:1,end:2}).length,3999);
   assert.ok(reads>afterFill);
 });
+
+test('oversized transcript scans bypass result cache without evicting playback alignments',()=>{
+  const length=6000,reads=new Uint32Array(length);
+  const rows=Array.from({length},(_,i)=>({start:i,end:i+1,get text(){reads[i]++;return 'Line '+i;}}));
+  const cue=i=>({start:i,end:i+1});
+  assert.equal(T.aligned(rows,cue(length-1)), 'Line '+(length-1));
+  for(let i=0;i<length;i++)assert.equal(T.aligned(rows,cue(i),length),'Line '+i);
+  reads.fill(0);
+  for(let i=0;i<length;i++)assert.equal(T.aligned(rows,cue(i),length),'Line '+i);
+  assert.equal(reads.filter(r=>r>0).length,length,'scan bypasses result cache instead of churning it');
+  reads.fill(0);
+  assert.equal(T.aligned(rows,cue(length-1)), 'Line '+(length-1));
+  assert.equal(reads[length-1],0,'sequential searches preserve playback cache');
+  T.aligned(rows,cue(4095));reads.fill(0);
+  assert.equal(T.aligned(rows,cue(4095)), 'Line 4095');
+  assert.equal(reads[4095],0,'normal playback can still admit new entries');
+});
+
+test('scan also stops admission at text budget without evicting earlier results',()=>{
+  let reads=0;
+  const rows=[{start:0,end:500,get text(){reads++;return 'x'.repeat(3999)}}];
+  const cue=i=>({start:i,end:i+1});
+  T.aligned(rows,cue(0));
+  for(let i=1;i<200;i++)assert.equal(T.aligned(rows,cue(i),200).length,3999);
+  const before=reads;
+  assert.equal(T.aligned(rows,cue(0),200).length,3999);
+  assert.equal(reads,before,'text overflow did not evict first result');
+  T.aligned(rows,cue(199));const after=reads;
+  assert.equal(T.aligned(rows,cue(199)).length,3999);
+  assert.equal(reads,after,'playback still admits a new result at character limit');
+});
+
+test('small transcript scans still reuse all cached results',()=>{
+  let reads=0;
+  const rows=Array.from({length:1802},(_,i)=>({start:i,end:i+1,get text(){reads++;return 'Line '+i;}}));
+  for(let i=0;i<rows.length;i++)assert.equal(T.aligned(rows,{start:i,end:i+1},rows.length),'Line '+i);
+  reads=0;
+  for(let i=0;i<rows.length;i++)assert.equal(T.aligned(rows,{start:i,end:i+1},rows.length),'Line '+i);
+  assert.equal(reads,0);
+});

@@ -65,7 +65,8 @@
   // cannot accumulate an extra episode-sized copy on repeated searches.
   const endIndex=new WeakMap();
   const alignmentLimit=4096, alignmentCharacters=512*1024;
-  function aligned(rows,cue){
+  // scanSize is the size of the full transcript search, or zero for playback.
+  function aligned(rows,cue,scanSize=0){
     if(!cue||!Number.isFinite(cue.start)||!Number.isFinite(cue.end)||cue.end<=cue.start||!rows?.length)return '';
     // Search near the cue by start time; caption parsers provide ordered rows.
     let index=endIndex.get(rows);
@@ -74,8 +75,11 @@
       index={ends:rows.map(row=>last=Math.max(last,row.end)),values:new Map(),characters:0};
       endIndex.set(rows,index);
     }
-    const {ends,values}=index,key=cue.start+':'+cue.end;
-    if(values.has(key))return values.get(key);
+    const {ends,values}=index;
+    // Oversized scans cannot fit. Bypass the result cache entirely, including
+    // key allocation, but still reuse the interval index for fast lookup.
+    const cacheResults=scanSize<=alignmentLimit,key=cacheResults?cue.start+':'+cue.end:null;
+    if(cacheResults&&values.has(key))return values.get(key);
     let lo=0,hi=rows.length;
     while(lo<hi){const mid=(lo+hi)>>1;if(ends[mid]<=cue.start)lo=mid+1;else hi=mid}
     const first=lo;
@@ -88,6 +92,10 @@
       if(text&&parts.at(-1)!==text)parts.push(text);
     }
     const result=parts.join(' '),value=coverage>=duration*.25&&result.length<=4000?result:'';
+    // Full-transcript scans may fill unused capacity, but must not evict
+    // earlier or playback entries. A scan larger than either budget would
+    // otherwise repeatedly miss and churn the entire cache on every keypress.
+    if(!cacheResults||scanSize&&(values.size>=alignmentLimit||index.characters+value.length>alignmentCharacters))return value;
     while(values.size>=alignmentLimit||index.characters+value.length>alignmentCharacters){
       const oldest=values.keys().next().value;index.characters-=values.get(oldest).length;values.delete(oldest);
     }

@@ -305,7 +305,7 @@
     // or triggering a site/AI request. Search must not consume provider quota.
     const peek={
       version:()=>resultVersion,enabled:()=>ready&&prefs.mode!=='off',
-      reader(){
+      reader({scan=false}={}){
         if(!ready||prefs.mode==='off')return ()=>'';
         const s=getState();
         if(!s.valid)return ()=>'';
@@ -316,9 +316,10 @@
           rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
           if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
         }
+        const scanSize=scan?s.cues.length:0;
         return cue=>{
           if(cue.nativeOnly)return '';
-          const translated=!cue.fragment?T.aligned(rows,cue):'';
+          const translated=!cue.fragment?T.aligned(rows,cue,scanSize):'';
           if(translated)return translated;
           if(!lang||prefs.mode==='site')return '';
           if(prefs.mode==='online')return onlineCache.get(onlineKey(s,lang,cue.text))||'';
