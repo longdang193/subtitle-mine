@@ -382,7 +382,8 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               else:
                 page.get_by_role('button',name='Change',exact=True).click();page.locator('.sm-merge-context summary').click();page.get_by_role('button',name='Clear cached smart subtitles').click();page.wait_for_function("document.querySelector('.sm-merge-cache-note').textContent.includes('cleared')")
               hold_merge=False;r,rows=held_merge.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI review: invalid_merge')");assert paid()==before+2
-              worker.evaluate("nativeFailure='';nativeFailureAt=0");page.get_by_role('button',name='Retry',exact=True).click();active();print('Clear during read, total paid mock requests:',paid()-before,'cross-tab:',cross_tab,flush=True);assert paid()==before+5 # cleared checkpoint: all three batches retried
+              worker.evaluate("nativeFailure='';nativeFailureAt=0");page.get_by_role('button',name='Retry',exact=True).click();page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('stale_progress')");assert paid()==before+2 and mode.input_value()=='original' # accepted work must not be re-bought through Retry even after an explicit earlier clear
+              mode.press('End');active();print('Clear during read, explicit fresh activation total paid mock requests:',paid()-before,'cross-tab:',cross_tab,flush=True);assert paid()==before+5
               mode.press('Home');worker.evaluate('durableMerge.clear()');page.wait_for_timeout(200)
         if review_only:
           review_regressions();assert not errors,errors;print('PASS focused Smart Merge review regressions');raise SystemExit(0)

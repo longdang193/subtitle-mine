@@ -24,3 +24,13 @@ test('review coverage distinguishes manually resolved rows and ineligible oversi
  assert.equal(c.eligible.size,2);assert.equal(c.manual,1);assert.equal(c.pending,0);assert.equal(c.reviewed.size,1);
  assert.match(U.displayedCoverage(p.rows,c,1,2),/no source cues queued/);assert.match(U.displayedCoverage(p.rows,c,3,6),/1\/2/);
 });
+
+test('retry identity matches only the exact retained source, configuration, revision and generation',()=>{
+ const token=Symbol('accepted'),checkpoint={resumeToken:token,generation:7,key:'full-source-and-model-digest',revisions:'A'};
+ assert.equal(U.matchesCheckpoint(checkpoint,7,checkpoint.key,'A',token),true);
+ assert.equal(U.matchesCheckpoint(checkpoint,7,'different-model-or-source-digest','A',token),false);
+ assert.equal(U.matchesCheckpoint(checkpoint,7,checkpoint.key,'B',token),false);
+ assert.equal(U.matchesCheckpoint(checkpoint,8,checkpoint.key,'A',token),false);
+ assert.equal(U.matchesCheckpoint(null,7,checkpoint.key,'A',token),false);
+ assert.equal(U.matchesCheckpoint({...checkpoint,resumeToken:Symbol('new')},7,checkpoint.key,'A',token),false);
+});
