@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     ui=ext/'data'/'smart-merge-ui.js';ui_text=ui.read_text(encoding='utf-8-sig')
     stamp='key=await M.digest(JSON.stringify([M.version,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]));'
     assert ui_text.count(stamp)==1
-    ui.write_text(ui_text.replace(stamp,stamp+"""if(consent.id.startsWith('fixtureV4')){const fixtureParts=['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,verifiedPair,fingerprint],fixtureMismatches=await Promise.all(fixtureParts.slice(1).map(async(value,index)=>{const copy=[...fixtureParts];copy[index+1]=typeof value==='boolean'?!value:String(value)+'-fixture-other';return M.digest(JSON.stringify(copy))}));window.postMessage({fixtureCacheKeys:{current:key,pair:verifiedPair,v5:await M.digest(JSON.stringify(['smart-merge-v5-adjacent',...sourceFields,context,reviewEverything,verifiedPair,fingerprint])),v4:await M.digest(JSON.stringify(fixtureParts)),otherPair:await M.digest(JSON.stringify(['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,!verifiedPair,fingerprint])),v2:await M.digest(JSON.stringify(['smart-merge-v2',...sourceFields,legacyContext,reviewEverything,fingerprint])),mismatches:fixtureMismatches}},location.origin); }"""),encoding='utf-8')
+    ui.write_text(ui_text.replace(stamp,stamp+"""if(consent.id.startsWith('fixtureV4')){const fixtureParts=['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,verifiedPair,fingerprint],fixtureMismatches=await Promise.all(fixtureParts.slice(1).map(async(value,index)=>{const copy=[...fixtureParts];copy[index+1]=typeof value==='boolean'?!value:String(value)+'-fixture-other';return M.digest(JSON.stringify(copy))}));window.postMessage({fixtureCacheKeys:{current:key,pair:verifiedPair,v6:await M.digest(JSON.stringify(['smart-merge-v6-sequence',...sourceFields,context,reviewEverything,verifiedPair,fingerprint])),v5:await M.digest(JSON.stringify(['smart-merge-v5-adjacent',...sourceFields,context,reviewEverything,verifiedPair,fingerprint])),v4:await M.digest(JSON.stringify(fixtureParts)),otherPair:await M.digest(JSON.stringify(['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,!verifiedPair,fingerprint])),v2:await M.digest(JSON.stringify(['smart-merge-v2',...sourceFields,legacyContext,reviewEverything,fingerprint])),mismatches:fixtureMismatches}},location.origin); }"""),encoding='utf-8')
     subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];held_catalog=[];hold_catalog=False;version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
     with sync_playwright() as pw:
       ctx=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1280,'height':900})
@@ -188,19 +188,19 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               worker.evaluate("""async entries=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k];bucket.entries=entries;await chrome.storage.local.set({[k]:bucket})}""",entries)
             def edited(key,text):
               e=json.loads(json.dumps(entry));e['key']=key;q=e['result']['rows'][0];q['review']={'primary':{'text':q['text'],'words':q['words']},'support':'','proposal':'','reason':'Previous deliberate comparison','resolved':True};q['text']=text;q['words']=None;return e
-            v4=edited(keys['v4'],'Mein gespeicherter Satz.');v2=edited(keys['v2'],'Ein alter Vergleich.');v5=edited(keys['v5'],'Mein neuer Vergleich.');v6=edited(keys['current'],'Mein aktueller Vergleich.')
+            v4=edited(keys['v4'],'Mein gespeicherter Satz.');v2=edited(keys['v2'],'Ein alter Vergleich.');v5=edited(keys['v5'],'Mein neuer Vergleich.');v6=edited(keys['v6'],'Meine gespeicherte Folge.');v7=edited(keys['current'],'Mein aktueller Vergleich.')
             # This exact v4 entry is the user's reported upgrade regression:
             # matching receipt, source order/hash, context and verified flag,
             # with a deliberate locally saved correction. No v2/v5 fallback.
             seed([v4]);load();before=paid();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and 'Mein gespeicherter Satz.' in line.inner_text(),f'v4 cache ignored: paid {before}->{paid()}, text {line.inner_text()}, verified={verified}'
-            assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4']]
+            assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v6'],keys['v5'],keys['v4']]
             # Preserve the old key and exact edited cue/word anchors; no rewrite
             # under v5 or provider request, including Original -> Merge again.
             reread=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1.entries)")
             assert len(reread)==1 and reread[0]['key']==keys['v4'] and reread[0]['result']==v4['result']
             mode.press('Home');assert 'Mein gespeicherter Satz.' not in line.inner_text();choose();assert paid()==before and 'Mein gespeicherter Satz.' in line.inner_text()
-            # Exact current, v5, v4, then v2 in descending policy order.
-            for entries,text,legacy,lookups in [([v4,v2,v5,v6],'Mein aktueller Vergleich.',False,[keys['current']]),([v4,v2,v5],'Mein neuer Vergleich.',True,[keys['current'],keys['v5']]),([v5],'Mein neuer Vergleich.',True,[keys['current'],keys['v5']]),([v2,v4],'Mein gespeicherter Satz.',True,[keys['current'],keys['v5'],keys['v4']])]:
+            # Exact current, v6, v5, v4, then v2 in descending policy order.
+            for entries,text,legacy,lookups in [([v4,v2,v5,v6,v7],'Mein aktueller Vergleich.',False,[keys['current']]),([v4,v2,v5,v6],'Meine gespeicherte Folge.',True,[keys['current'],keys['v6']]),([v6],'Meine gespeicherte Folge.',True,[keys['current'],keys['v6']]),([v4,v2,v5],'Mein neuer Vergleich.',True,[keys['current'],keys['v6'],keys['v5']]),([v5],'Mein neuer Vergleich.',True,[keys['current'],keys['v6'],keys['v5']]),([v2,v4],'Mein gespeicherter Satz.',True,[keys['current'],keys['v6'],keys['v5'],keys['v4']])]:
               seed(entries);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and text in line.inner_text();assert ('earlier conservative result' in status.inner_text()) is legacy;assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==lookups
             # Invalid v4 cannot hide a valid v2. Storage sanitizes bad rows and
             # age; the receipt must match independently of the exact key.
@@ -208,17 +208,17 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             malformed=json.loads(json.dumps(v4));malformed['result']['rows'][0]['end']=-1
             expired=json.loads(json.dumps(v4));expired['created']=expired['used']=1
             for bad in (invalid,malformed,expired):
-              seed([bad,v2]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and 'Ein alter Vergleich.' in line.inner_text();assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4'],keys['v2']]
+              seed([bad,v2]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and 'Ein alter Vergleich.' in line.inner_text();assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v6'],keys['v5'],keys['v4'],keys['v2']]
             # The opposite verifiedPair bit has identical remaining key fields
             # but is not the same receipt. Never scan for a nearby old entry.
-            seed([edited(keys['otherPair'],'Falscher Beleg.')]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4'],keys['v2']]
+            seed([edited(keys['otherPair'],'Falscher Beleg.')]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v6'],keys['v5'],keys['v4'],keys['v2']]
             # Every field (video/audio/language, exact track keys and content
             # hashes, context, review flag, proof and model) is isolated. Seed
             # only nonmatching entries, within the six-entry storage cap.
             if verified:
               for i in range(0,len(keys['mismatches']),5):
                 seed([edited(key,'Falscher Beleg.') for key in keys['mismatches'][i:i+5]])
-                load();before=paid();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4'],keys['v2']]
+                load();before=paid();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v6'],keys['v5'],keys['v4'],keys['v2']]
               # Hold a real service-worker cache hit, then clear in this tab
               # before delivering the old receipt. Never display/repersist it.
               seed([v4]);load();before=paid();worker.evaluate('key=>{fixtureHoldCacheKey=key;fixtureHeldCacheReply=null}',keys['v4']);mode.press('End')
@@ -231,12 +231,12 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Smart Merge active')||document.querySelector('.sm-merge-note').classList.contains('sm-error')||document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=15000)
               assert 'Mein gespeicherter Satz.' not in line.inner_text();assert paid()<=before+1
               cleared=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1.entries)");assert not cleared
-          print('PASS exact v5, v4 and v2 cache precedence, verified true/false, manually saved corrections and source timings retained, invalid old entries fall through, every mismatched receipt rejected and delayed cache clear does not revive old edits',flush=True)
+          print('PASS exact v6, v5, v4 and v2 cache precedence, verified true/false, manually saved corrections and source timings retained, invalid old entries fall through, every mismatched receipt rejected and delayed cache clear does not revive old edits',flush=True)
         if v4_only:
           legacy_v4_regressions();assert not errors,errors;raise SystemExit(0)
         def evidence_regressions():
           page.goto('https://www.youtube.com/watch?v=fixtureEvidence');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidence&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();before=paid();readAt=worker.evaluate('cacheReads.length');mode.press('End');active();assert paid()==before+1 and 'Rob Hall ' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();payload=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1)");assert 'Agreed nearby item' in payload['context'] and 'Rob Hall' in payload['context'] and len(payload['context'])<=1000;assert sum(len(i['primary'])+len(i['support']) for i in payload['items'])+len(payload['context'])<=6000
-          keys=worker.evaluate('cacheReads.slice('+str(readAt)+')');assert len(keys)==4 and len(set(keys))==4
+          keys=worker.evaluate('cacheReads.slice('+str(readAt)+')');assert len(keys)==5 and len(set(keys))==5
           for _ in range(60):
             cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
             if cached and any(e['key']==keys[0] for e in cached['entries']):break

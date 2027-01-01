@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
         assert 'Alignment skipped 6000 primary cues in 1 block' in status.inner_text() and 'originals retained automatically' in status.inner_text() and 'No eligible cues queued for AI review' in status.inner_text();assert 'timing uncertain' not in status.inner_text()
         assert 'Wir haben alles vorbereitet.' in line.inner_text();page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-density-warning.png'))
         page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('saved locally')",timeout=15000)
-        keys=worker.evaluate('cacheReads.slice()');assert len(keys)==4
+        keys=worker.evaluate('cacheReads.slice()');assert len(keys)==5
         data_saved=worker.evaluate("async key=>{const q=await durableMerge.get(key,fingerprint,'de'),r=q.entry.result;return {coverage:r.alignmentCoverage,count:r.rows.length,text:r.rows.find(x=>x.id===3002).text,lowConfidence:r.lowConfidence}}",keys[0]);assert data_saved=={'coverage':{'primaryCues':6004,'skippedBlocks':1,'skippedPrimary':6000,'ambiguousPrimary':0},'count':6004,'text':'Wir haben alles vorbereitet.','lowConfidence':False}
         # Dismiss explicitly without changing playback, cache, or native review.
         hide=page.get_by_role('button',name='Hide status',exact=True);change=page.get_by_role('button',name='Change',exact=True)
