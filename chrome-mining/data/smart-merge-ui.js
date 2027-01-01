@@ -61,7 +61,7 @@
     }
     window.addEventListener('message',e=>{
       const d=e.data;if(e.source!==window||e.origin!==location.origin||!d||d.session!==session||d.videoId!==consent?.id)return;
-      if(d.dualsub==='smart-merge-invalidated'){invalidate('Audio or player changed. Select Smart Merge again.');return}
+      if(d.dualsub==='smart-merge-invalidated'){invalidate('Subtitle, audio or player changed. Select Smart Merge again.');return}
       const p=pending.get(d.requestId);if(!p||p.session!==d.session||p.videoId!==d.videoId)return;
       if(d.dualsub==='smart-merge-native-progress'&&p.type==='smart-merge-fetch'){status('Reading via YouTube’s native caption selector. Original captions will be restored.');return}
       if(d.dualsub!==p.type+'-result')return;
@@ -70,7 +70,7 @@
     function select(label,values=[]){const wrap=el('label','sm-translation-option'),select=el('select');select.setAttribute('aria-label',label);wrap.append(el('span','',label),select);for(const [v,t] of values){const o=el('option','',t);o.value=v;select.append(o)}return {wrap,select}}
     const option=(select,value,label)=>{const o=el('option','',label);o.value=value;select.append(o)};
     function availableTracks(c){
-      const list=[];if(Array.isArray(c?.tracks)&&c.tracks.length<=100)for(const t of c.tracks){if(t&&typeof t.key==='string'&&t.key.length<=500&&typeof t.label==='string'&&t.label.length<=150&&t.lang===c.language&&!list.some(x=>x.key===t.key))list.push({key:t.key,label:t.label,auto:!!t.auto,lang:t.lang,sourceIdentity:typeof t.sourceIdentity==='string'&&t.sourceIdentity.length<=600?t.sourceIdentity:'',observed:t.observed===true})}return list;
+      const list=[];if(Array.isArray(c?.tracks)&&c.tracks.length<=100)for(const t of c.tracks){if(t&&typeof t.key==='string'&&t.key.length<=500&&typeof t.label==='string'&&t.label.length<=150&&t.lang===c.language&&!list.some(x=>x.key===t.key))list.push({key:t.key,label:t.label,auto:!!t.auto,lang:t.lang,sourceIdentity:typeof t.sourceIdentity==='string'&&t.sourceIdentity.length<=600?t.sourceIdentity:'',bindingRevision:typeof t.bindingRevision==='string'&&/^\d{1,15}$/.test(t.bindingRevision)?t.bindingRevision:'',observed:t.observed===true})}return list;
     }
     function populate(c,initial=false){
       const beforeA=primary.value,beforeB=support.value,tracks=c.tracks;
@@ -117,9 +117,9 @@
       // MAIN owns the observed-response cache and verifies the exact current
       // advertised URL binding. A coarse source identity is not enough to
       // reuse consent.rawText: an advertised track can change under one key.
-      const d=await pageRequest('smart-merge-fetch',{key:t.key},27000);if(!valid(epoch))throw Error('cancelled');
+      const d=await pageRequest('smart-merge-fetch',{key:t.key,bindingRevision:t.bindingRevision},27000);if(!valid(epoch))throw Error('cancelled');
       if(!allowed(d))throw fault(d?.status||'track_unavailable',role);
-      if(d.key!==t.key||typeof d.text!=='string')throw fault('track_format',role);
+      if(d.key!==t.key||!t.bindingRevision||d.bindingRevision!==t.bindingRevision||typeof d.text!=='string')throw fault('track_format',role);
       if(d.text.length>8*1024*1024)throw fault('track_too_large',role);
       return {...t,rows:M.parseSite(d.text,DualSub.parseCaptions),hash:await M.digest(d.text)};
       }catch(error){throw fault(error?.message,role)}
@@ -134,7 +134,7 @@
       if(!catalog.audioKey.startsWith('current:')){
         const live=await pageRequest('smart-merge-catalog',{fallback:consent.lang},2500);
         if(!valid(epoch))throw Error('cancelled');
-        if(!allowed(live)||live.audioKey!==catalog.audioKey||catalog.audioVerified&&live.audioVerified!==true||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||t.key==='current'&&!live.associationBlocked&&!live.tracks?.length||live.tracks?.some(x=>x.key===t.key&&x.sourceIdentity===t.sourceIdentity))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
+        if(!allowed(live)||live.audioKey!==catalog.audioKey||catalog.audioVerified&&live.audioVerified!==true||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||t.key==='current'&&!live.associationBlocked&&!live.tracks?.length||live.tracks?.some(x=>x.key===t.key&&x.sourceIdentity===t.sourceIdentity&&t.bindingRevision&&x.bindingRevision===t.bindingRevision))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
       }
     }
     async function run(epoch,initial,cacheAtStart){

@@ -1,6 +1,6 @@
 // Local, source-grounded alignment. AI never receives or creates timings.
 (() => {
-  const version='smart-merge-v3-evidence',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
+  const version='smart-merge-v4-evidence',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
   const supported=new Set(['en','de','vi','es','fr','it','pt','nl','ja','ko','zh','ru','pl','ar','tr']);
   const unsafe=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
   const nativeText=(x,max)=>typeof x==='string'&&x.length<=max&&!unsafe.test(x);
@@ -113,7 +113,7 @@
     })||[];
     const ordered=resolved.every((x,k)=>k===0||x.leftIndex>resolved[k-1].leftIndex);
     const resolvedPrimary=new Set(ordered?resolved.map(x=>x.leftIndex):[]),resolvedSupport=new Set(ordered?resolved.map(x=>x.rightIndex):[]);
-    const agreed=verified&&ordered&&['de','en'].includes(language)?new Map(resolved.map(x=>[x.leftIndex,x])):null,aliases=agreed?verifiedAliases(glossary):null;
+    const agreed=verified&&ordered&&['de','en'].includes(language)?new Map(resolved.map(x=>[x.leftIndex,x])):null,aliases=agreed?verifiedAliases(glossary):null,contradictions=agreed?[nearbyIndex(a),nearbyIndex(b)]:null;
     const adjusted=b.map((r,k)=>{const proven=localOffset(align,r),offset=proven??0;return {...r,sourceIndex:k,locallyAligned:proven!==null,start:r.start+offset,end:r.end+offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+offset}))}:{})}}).sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex);
     const sameText=new Map();for(const r of a){const key=norm(r.text);if(!sameText.has(key))sameText.set(key,[]);sameText.get(key).push(r.start)}
     function nearbyDuplicate(x){const times=sameText.get(norm(x.text))||[];let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<x.start-10)lo=mid+1;else hi=mid}return lo<times.length&&times[lo]<=x.end+10}
@@ -147,7 +147,7 @@
       const text=rows.map(r=>r.text).join(' ');if(text.length>1200)continue;
       if(hits.length===1){const h=hits[0],p=a[h],coverage=rows.reduce((n,x)=>n+Math.max(0,Math.min(p.end,x.end)-Math.max(p.start,x.start)),0);
         if(coverage<(p.end-p.start)*.65)continue;out[h].support=text;out[h].reason=rows.length>1?'split':'matched';
-        if(agreed&&rows.length===1){const evidence=independentNameEvidence(a,b,h,first,agreed,language,aliases);if(evidence)out[h].evidence=evidence}
+        if(agreed&&rows.length===1){const evidence=independentNameEvidence(a,b,h,first,agreed,language,aliases,contradictions);if(evidence)out[h].evidence=evidence}
         continue;
       }
       const parts=hits.map(h=>a[h].text.match(/\S+/gu)||[]),tokens=text.match(/\S+/gu)||[],joined=parts.flat();
@@ -202,7 +202,14 @@
     en:/^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion|dozen|zeroth|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|thousandth|half|halves|quarter|quarters|thirds|double|twice|triple|degrees?|celsius|fahrenheit|kelvin|(?:kilo|centi|milli|micro)?met(?:er|re)s?|(?:kilo|milli|micro)?grams?|tonnes?|tons?|(?:milli|centi|deci)?lit(?:er|re)s?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|euros?|dollars?|cents?|pounds?|francs?|yen|miles?|inch(?:es)?|foot|feet|yards?|knots?|bar|(?:kilo|milli)?watts?|volts?|amperes?|percent(?:age)?|permille|not|never|no|none|without|nowhere|neither|nor|nothing|nobody|cannot|hardly|barely|seldom|rarely|impossible|unlikely|unable|minus|plus|negative|positive)$/iu
   };
   const unitSymbol=/^(?:kg|g|mg|µg|ug|km|cm|mm|µm|m|kmh|mph|ml|l|cl|dl|s|min|h|kW|mW|MW|W|kWh|Hz|kHz|MHz)$/iu;
-  function spokenFact(word,language){return !!spokenFacts[language]?.test(word)||unitSymbol.test(word)}
+  function spokenFact(word,language){const normalized=word.normalize('NFKC');return !!spokenFacts[language]?.test(normalized)||unitSymbol.test(normalized)}
+  function factBearing(text,language){
+    const normalized=text.normalize('NFKC').replace(/\u2019/gu,"'");
+    // Preserve contractions as a word. Treating the 'm' in I'm as a
+    // standalone metre symbol rejects legitimate names in ordinary dialogue.
+    const words=Array.from(normalized.matchAll(/\p{L}[\p{L}\p{M}]*(?:'\p{L}[\p{L}\p{M}]*)*/gu),m=>m[0]);
+    return numeric(normalized)||words.some(word=>spokenFact(word,language)||language==='en'&&/n't$/iu.test(word));
+  }
   // Also decline name-shaped typos of common number/ordinal stems, even if
   // they are not recognized as a valid spoken quantity.
   function protectedNameWord(word,language){const w=word.normalize('NFKC');return spokenFact(w,language)||/^(?:ein|zwei|zwo|drei|vier|f[uü]nf|sechs|sieben|acht|neun|zehn|elf|zw[oö]lf|erst|zweit|dritt|viert|fuenf|zwoelf)/iu.test(w)||/(?:hundert|tausend|million|milliard|billion|zwanzig|drei[ßs]ig|vierzig|f[uü]nfzig|sechzig|siebzig|achtzig|neunzig)$/iu.test(w)}
@@ -228,13 +235,26 @@
     }
     for(const [old,next] of out)if(next&&out.has(next)){out.set(old,null);out.set(next,null)}return out;
   }
-  function oldVariantNearby(rows,index,oldToken){
-    const target=rows[index],folded=contradictionFold(oldToken);for(let k=Math.max(0,index-3);k<=Math.min(rows.length-1,index+3);k++){
+  function nearbyIndex(rows){
+    let end=-Infinity;
+    return rows.map(r=>end=Math.max(end,r.end));
+  }
+  function oldVariantNearby(rows,ends,index,oldToken){
+    const target=rows[index],folded=contradictionFold(oldToken);
+    // Search the entire time window, not a fixed number of neighbor indexes.
+    // Prefix max end also finds earlier long overlapping cues. If a pathological
+    // dense window exceeds the work bound, abstain rather than skip evidence.
+    let lo=0,hi=rows.length;
+    while(lo<hi){const m=(lo+hi)>>1;if(ends[m]<target.start-10)lo=m+1;else hi=m}
+    const from=lo;lo=from;hi=rows.length;
+    while(lo<hi){const m=(lo+hi)>>1;if(rows[m].start<=target.end+10)lo=m+1;else hi=m}
+    if(lo-from>128)return true;
+    for(let k=from;k<lo;k++){
       if(k===index)continue;const r=rows[k];if(Math.max(target.start-r.end,r.start-target.end)>10)continue;
       if(wordsOnly(r.text).some(word=>contradictionFold(word)===folded))return true;
     }return false;
   }
-  function independentNameEvidence(a,b,h,other,agreed,language,aliases){
+  function independentNameEvidence(a,b,h,other,agreed,language,aliases,contradictions){
     const p=a[h],q=b[other.sourceIndex],primary=identity(p.text),support=identity(q.text);
     if(!['de','en'].includes(language)||!other.locallyAligned||numeric(primary)!==numeric(support)||Math.abs(p.start-other.start)>.2||Math.abs(p.end-other.end)>.2)return null;
     const intersection=Math.min(p.end,other.end)-Math.max(p.start,other.start);if(intersection<.9*Math.max(p.end-p.start,other.end-other.start))return null;
@@ -244,14 +264,14 @@
     if(!nameToken.test(old)||!nameToken.test(next)||protectedNameWord(old,language)||protectedNameWord(next,language)||!similarNameSpelling(old,next))return null;
     // Do not touch any caption carrying explicit negation/numeric content in
     // this initial policy. Other words are exact anyway; fail conservatively.
-    if(numeric(primary)||wordsOnly(primary).some(t=>spokenFact(t,language))||wordsOnly(support).some(t=>spokenFact(t,language))||language==='en'&&/\p{L}+n['’]t\b/iu.test(primary+' '+support))return null;
+    if(factBearing(primary,language)||factBearing(support,language))return null;
     // In German both name-shaped tokens ending in an ordinary infinitive
     // suffix are not distinctive enough (e.g. Leben/Kleben as names or verbs).
     if(language==='de'&&/(?:en|ern|eln)$/iu.test(old)&&/(?:en|ern|eln)$/iu.test(next))return null;
     // Contradictions need not be unique, agreed, or well aligned. Any nearby
     // exact old token in either source, including repeated surname references
     // and case/diacritic variants, defeats automatic correction.
-    if(oldVariantNearby(a,h,old)||oldVariantNearby(b,other.sourceIndex,old))return null;
+    if(oldVariantNearby(a,contradictions[0],h,old)||oldVariantNearby(b,contradictions[1],other.sourceIndex,old))return null;
     const candidates=[];
     for(const start of [at-1,at]){const finish=start+2;if(start<1||finish>=afterWords.length)continue;
       const name=afterWords.slice(start,finish),oldName=beforeWords.slice(start,finish),marked=personMarker.test(afterWords[start-1]),alias=aliases?.get(oldName.join(' '))===name.join(' '),prefix=marked?start-2:start-1;

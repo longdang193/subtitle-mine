@@ -133,7 +133,7 @@ test('anonymous sole caption group verifies association with opaque stable audio
 
 test('late older observed response cannot replace newer cached native caption',async()=>{
  const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'},url=new URL(origin+'/api/timedtext?v=fixture&lang=de');const raw=[{vssId:'.de',languageCode:'de',baseUrl:url.href}];let listener;const messages=[],player={matches:()=>false,getAudioTrack:()=>({id:'de.1',languageCode:'de'}),getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw}}})},window={fetch(){assert.fail('observed cache should avoid network')},postMessage(d){messages.push(d)},addEventListener(_,fn){listener=fn}};vm.runInNewContext(source,{URL,window,location,AbortController,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});const proof=window.SubtitleMineCaptionProvenance(url);assert.ok(proof);window.SubtitleMineObserveCaption(url,'new validated caption',proof,2);window.SubtitleMineObserveCaption(url,'late older validated caption',proof,1);
- function send(dualsub,extra={}){listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}})}send('smart-merge-catalog');send('smart-merge-fetch',{key:proof.trackKey});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).text,'new validated caption');
+ function send(dualsub,extra={}){listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}})}send('smart-merge-catalog');send('smart-merge-fetch',{key:proof.trackKey,bindingRevision:messages.at(-1).tracks[0].bindingRevision});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).text,'new validated caption');
 });
 
 test('1802 primary cues with 629 ambiguous alignments and 450 equivalent split cues are automatic-first',()=>{
@@ -281,4 +281,35 @@ test('context evidence is bounded and cannot authorize review, corrected, primar
 test('duplicate old-name and surname-only contradictions veto automatic correction even without unique agreement anchors',()=>{
  const p=[row(0,1,'Er wartet hier.'),row(2,3,'Herr hol ist auch dabei.'),row(5,6,'Ich glaube, wir treffen Herrn Rob Hall am Seil.'),row(8,9,'Wir treffen Herrn Rob Hol am Seil.'),row(11,12,'Wie gesagt, wir treffen Herrn Rob Hall am Seil.'),row(13,14,'Herr hol ist auch dabei.'),row(16,17,'Wir bleiben dort.')];
  const s=p.map((r,i)=>i===3?{...r,text:'Wir treffen Herrn Rob Hall am Seil.'}:r);const result=M.plan(p,s,{verified:true,language:'de'}),target=result.rows.find(r=>r.id===3),batch=M.batches(result.rows).flat().filter(x=>x.id===3);assert.equal(target.evidence,undefined);const ctx=M.batchContext('',result.rows,batch);assert.equal(ctx.corroborated.size,0);assert.ok(M.apply(result.rows,batch.map(x=>({id:x.id,decision:'support',text:x.support})),batch,ctx.corroborated));assert.equal(target.text,p[3].text);
+});
+
+
+test('same-key advertised revision receipt changes, never exports token and rejects stale fetched binding',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'};
+ let listener,revision='A',signature='private-token-one',messages=[];
+ const player={matches:()=>false,getAudioTrack:()=>({id:'de.1',languageCode:'de'}),getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:[{vssId:'.de',languageCode:'de',baseUrl:origin+'/api/timedtext?v=fixture&lang=de&revision='+revision+'&signature='+signature}]}}})};
+ const window={fetch(){assert.fail('observed cache should avoid network')},postMessage(d){messages.push(d)},addEventListener(_,fn){listener=fn}};
+ vm.runInNewContext(source,{URL,window,location,AbortController,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});
+ const send=(dualsub,extra={})=>listener({source:window,origin,data:{dualsub,videoId:'fixture',session:'session',requestId:dualsub,fallback:'de',...extra}});
+ const catalog=()=>{send('smart-merge-catalog');return messages.at(-1).tracks[0]};
+ const a=catalog();assert.equal(a.bindingRevision,catalog().bindingRevision);assert.ok(!JSON.stringify(messages).includes(signature));
+ signature='private-token-two';const auth=catalog();assert.notEqual(auth.bindingRevision,a.bindingRevision);assert.equal(auth.sourceIdentity,a.sourceIdentity);
+ revision='B';const b=catalog();assert.notEqual(b.bindingRevision,auth.bindingRevision);assert.equal(b.key,a.key);assert.equal(b.sourceIdentity,a.sourceIdentity);
+ const url=new URL(player.getPlayerResponse().captions.playerCaptionsTracklistRenderer.captionTracks[0].baseUrl),proof=window.SubtitleMineCaptionProvenance(url);window.SubtitleMineObserveCaption(url,'validated caption B',proof,1);
+ send('smart-merge-fetch',{key:b.key,bindingRevision:b.bindingRevision});await new Promise(r=>setImmediate(r));assert.equal(messages.at(-1).bindingRevision,b.bindingRevision);assert.equal(messages.at(-1).text,'validated caption B');
+ revision='A';send('smart-merge-catalog');assert.equal(messages.at(-1).dualsub,'smart-merge-invalidated');assert.ok(!JSON.stringify(messages).includes(signature));
+});
+
+test('entire bounded contradiction time window includes four-away, support-only and long overlap; dense windows abstain',()=>{
+ const reference=contextualNameFixture().p,targetText=reference[2].text;
+ const check=(extra,onlySupport=false)=>{const a=[...reference,...(onlySupport?extra.map(r=>({...r,text:'Unrelated line.'})):extra)].sort((x,y)=>x.start-y.start),b=[...reference.map(r=>r.text===targetText?{...r,text:'Wir treffen Herrn Rob Hall am Seil.'}:r),...extra].sort((x,y)=>x.start-y.start),result=M.plan(a,b,{verified:true,language:'de'}),target=result.rows.find(r=>r.primary?.text===targetText),batch=M.batches(result.rows).flat().filter(x=>x.id===target.id);assert.equal(target.evidence,undefined);assert.equal(M.batchContext('',result.rows,batch).corroborated.size,0)};
+ const dense=[row(11.6,11.7,'Ein weiterer Hinweis.'),row(12,12.1,'Ein anderer Hinweis.'),row(12.4,12.5,'Herr hol ist auch dabei.')];check(dense);check(dense,true);
+ const long=[row(0,0.5,'Herr hol ist auch dabei.'),row(0.55,0.6,'Hinweis A.'),row(0.65,0.7,'Hinweis B.'),row(0.75,0.8,'Hinweis C.')];check(long);
+ check(Array.from({length:140},(_,i)=>row(2.1+i*.019,2.1+i*.019+.012,'Dense '+i+'.')));
+});
+
+test('normalized negation and unit words veto contextual names; ordinary contractions are not units',()=>{
+ for(const word of ['unmo\u0308glich','ｎｉｃｈｔ','fünf m','Ein Liter']){const tail=' am Seil '+word+'.',f=contextualNameFixture({primary:'Wir treffen Herrn Rob Hol'+tail,support:'Wir treffen Herrn Rob Hall'+tail,before:'Ich glaube, wir treffen Herrn Rob Hall'+tail,after:'Wie gesagt, wir treffen Herrn Rob Hall'+tail});assert.equal(decideContextual(f).corroborated.size,0,word)}
+ for(const word of ["won't","won’t","five m","five cm"]){const tail=' at the shelter '+word+'.',f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,0,word)}
+ for(const word of ["I'm","I’m"]){const tail=' at the shelter and '+word+' ready.',f=contextualNameFixture({language:'en',primary:'We meet Mr. Scott Fisher'+tail,support:'We meet Mr. Scott Fischer'+tail,before:'As agreed, we meet Mr. Scott Fischer'+tail,after:'Remember, we meet Mr. Scott Fischer'+tail});assert.equal(decideContextual(f).corroborated.size,1,word)}
 });

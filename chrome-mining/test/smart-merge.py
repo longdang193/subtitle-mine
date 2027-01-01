@@ -90,7 +90,12 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
-            if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof']):rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
+            if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof'],['fixtureEvidenceRevision'],['fixtureEvidenceToken'],['fixtureEvidenceDense']):
+              rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
+              if params.get('v')==['fixtureEvidenceRevision'] and params.get('revision')==['B'] and params.get('kind')==['asr']:rows[2]=(8000,9000,'Wir treffen Herrn Rob Hol am Seil.')
+              if params.get('v')==['fixtureEvidenceDense']:
+                rows+= [(11600,11700,'Ein anderer Hinweis.'),(12000,12100,'Ein weiterer Hinweis.'),(12400,12500,'Herr hol ist auch dabei.')]
+                rows.sort()
             if params.get('v')==['fixtureAuditRevision'] and params.get('revision')==['B']:
               rows[-1]=(16000,17500,'New current original caption.')
             if params.get('v')==['fixtureAuditDelayed'] and params.get('kind')==['asr'] and hold_catalog:
@@ -141,6 +146,37 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             page.wait_for_timeout(40)
           else:raise AssertionError('Expected one in-flight fixture call')
           page.evaluate('proofLost=true');page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000);assert paid()==count+1 and 'Rob Hol ' in line.inner_text();worker.evaluate('nativeDelay=350');print('PASS verified-audio receipt loss with stable coarse audio identity rejects pending lexical result',flush=True)
+        def review_regressions():
+          for suffix,param in [('Revision','revision'),('Token','signature')]:
+            vid='fixtureEvidence'+suffix
+            page.goto('https://www.youtube.com/watch?v='+vid);page.wait_for_selector('#subtitle-mine-bar')
+            page.evaluate("""([vid,param])=>{window.catalogVersion='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[1].baseUrl+='&'+param+'='+catalogVersion;return r};fetch('/api/timedtext?v='+vid+'&lang=de&fmt=json3')}""",[vid,param])
+            page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();worker.evaluate('nativeDelay=900');mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')")
+            for _ in range(50):
+              if paid()==count+1:break
+              page.wait_for_timeout(40)
+            assert paid()==count+1;page.evaluate("catalogVersion='B'")
+            page.wait_for_timeout(1200)
+            assert mode.input_value()=='original' and 'Rob Hol ' in line.inner_text(), (suffix,mode.input_value(),line.inner_text())
+            assert paid()==count+1
+            worker.evaluate('nativeDelay=350')
+            # No stale result or checkpoint from the cancelled revision. New
+            # explicit selection is required even for an opaque token change.
+            mode.press('End');page.wait_for_timeout(1200)
+            if suffix=='Token':
+              active();assert paid()==count+2 and 'Rob Hall ' in line.inner_text()
+              # An already finished result is reusable by byte hash across an
+              # explicit fresh retrieval after an opaque authentication change.
+              page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('saved locally')")
+              page.evaluate("catalogVersion='C'")
+              page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=5000)
+              assert 'Rob Hol ' in line.inner_text() and paid()==count+2
+              mode.press('End');active(True);assert paid()==count+2 and 'Rob Hall ' in line.inner_text()
+            else:assert paid()==count+1 and 'Rob Hol ' in line.inner_text()
+          page.goto('https://www.youtube.com/watch?v=fixtureEvidenceDense');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidenceDense&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();count=paid();mode.press('End');active();assert paid()==count+1 and 'Rob Hol ' in line.inner_text();assert 'Agreed nearby item' not in worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1).context")
+          print('PASS same-key exact revision and opaque token change discard pending results; dense time-window contradiction retained',flush=True)
+        if '--review-evidence-only' in sys.argv:
+          review_regressions();assert not errors,errors;raise SystemExit(0)
         if evidence_only:
           evidence_regressions();assert not errors,errors;raise SystemExit(0)
         def source_priority_regressions():
@@ -391,6 +427,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         source_priority_regressions()
         catalog_revision_regressions()
         evidence_regressions()
+        review_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()

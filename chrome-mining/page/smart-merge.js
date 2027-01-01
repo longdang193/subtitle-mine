@@ -135,11 +135,23 @@
     if(!restoredOK)throw Error('track_empty');return result;
   }
   let session=null,watchTimer=null;const jobs=new Map();
+  // Exact advertised bindings stay inside MAIN; expose only an ephemeral
+  // revision counter. Unknown changes (including signed URL rotations) do
+  // not prove unchanged bytes, so never authorize an in-flight result.
+  function syncBindings(context){
+    const previous=session.bindings,next=new Map();
+    for(const t of context.tracks){
+      const binding=trackBinding(new URL(t.url)),old=previous.get(t.key);
+      next.set(t.key,old?.binding===binding?old:{binding,revision:String(++session.revision)});
+    }
+    session.bindings=next;
+    return [...session.fetched].every(([key,revision])=>next.get(key)?.revision===revision);
+  }
   function stop(){clearTimeout(watchTimer);watchTimer=null;session=null;for(const c of jobs.values())c.abort();jobs.clear()}
   function post(kind,d,extra={}){window.postMessage({dualsub:kind,videoId:d.videoId,session:d.session,requestId:d.requestId,...extra},origin)}
   function monitor(){clearTimeout(watchTimer);if(!session)return;watchTimer=setTimeout(()=>{
     const s=session,live=playerContext(s.fallback);syncObserved(live);
-    if(!live||live.videoId!==s.videoId||live.audioKey!==s.audioKey||live.player!==s.player||live.media!==s.media){post('smart-merge-invalidated',s);stop();return}monitor();
+    if(!live||live.videoId!==s.videoId||live.audioKey!==s.audioKey||s.audioVerified&&!live.audioVerified||live.player!==s.player||live.media!==s.media||!syncBindings(live)){post('smart-merge-invalidated',s);stop();return}monitor();
   },2000)}
   async function boundedText(response){
     if(response.status===401||response.status===403)throw Error('track_access');
@@ -155,13 +167,17 @@
     if(d.videoId!==id())return;
     if(d.dualsub==='smart-merge-catalog'){
       const context=playerContext(d.fallback);syncObserved(context);if(!context){post('smart-merge-catalog-result',d,{status:'unavailable'});return}
-      if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey,player:context.player,media:context.media,nativeSelection:snapshotSelection(context.player)}}
-      else if(session.audioKey!==context.audioKey||session.player!==context.player||session.media!==context.media){post('smart-merge-invalidated',d);stop();return}
-      monitor();post('smart-merge-catalog-result',d,{status:'ok',audioKey:context.audioKey,audioLanguage:context.audioLanguage,audioVerified:context.audioVerified,language:context.language,title:context.title,associationBlocked:context.associationBlocked,tracks:context.tracks.map(({url,selector,...t})=>({...t,observed:!!cachedObserved(context,{...t,url})}))});return;
+      if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey,audioVerified:context.audioVerified,player:context.player,media:context.media,nativeSelection:snapshotSelection(context.player),bindings:new Map(),fetched:new Map(),revision:0}}
+      else if(session.audioKey!==context.audioKey||session.audioVerified&&!context.audioVerified||session.player!==context.player||session.media!==context.media){post('smart-merge-invalidated',d);stop();return}
+      if(!syncBindings(context)){post('smart-merge-invalidated',d);stop();return}
+      monitor();post('smart-merge-catalog-result',d,{status:'ok',audioKey:context.audioKey,audioLanguage:context.audioLanguage,audioVerified:context.audioVerified,language:context.language,title:context.title,associationBlocked:context.associationBlocked,tracks:context.tracks.map(({url,selector,...t})=>({...t,bindingRevision:session.bindings.get(t.key).revision,observed:!!cachedObserved(context,{...t,url})}))});return;
     }
     if(d.dualsub!=='smart-merge-fetch'||session?.session!==d.session||jobs.size>=2||jobs.has(d.requestId))return;
     const context=playerContext(session.fallback),t=context?.tracks.find(x=>x.key===d.key);
-    if(!context||context.audioKey!==session.audioKey||context.player!==session.player||context.media!==session.media||!t){post('smart-merge-fetch-result',d,{status:'unavailable'});return}
+    if(!context||context.audioKey!==session.audioKey||session.audioVerified&&!context.audioVerified||context.player!==session.player||context.media!==session.media||!t){post('smart-merge-fetch-result',d,{status:'unavailable'});return}
+    if(!syncBindings(context)){post('smart-merge-invalidated',d);stop();return}
+    const revision=session.bindings.get(t.key).revision;
+    if(d.bindingRevision!==revision){post('smart-merge-fetch-result',d,{status:'track_unavailable'});return}
     const c=new AbortController();jobs.set(d.requestId,c);let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;c.abort()},24000);
     (async()=>{
       const cached=cachedObserved(context,t);if(cached)return cached;
@@ -173,11 +189,13 @@
     })().then(text=>{
       if(session?.session!==d.session||c.signal.aborted||id()!==d.videoId)return;
       const live=playerContext(context.language),selected=live?.tracks.find(x=>x.key===t.key);
-      if(!live||live.audioKey!==context.audioKey||live.player!==context.player||live.media!==context.media)return;
+      if(!live||live.audioKey!==context.audioKey||context.audioVerified&&!live.audioVerified||live.player!==context.player||live.media!==context.media)return;
       // A newer catalog can advertise a different track under the same key.
       // Never hand off bytes from a superseded request, even on the same audio.
       if(!selected||trackBinding(new URL(selected.url))!==trackBinding(new URL(t.url))){post('smart-merge-fetch-result',d,{status:'track_unavailable'});return}
-      post('smart-merge-fetch-result',d,{status:'ok',key:t.key,text});
+      if(!syncBindings(live)||session.bindings.get(t.key)?.revision!==revision){post('smart-merge-fetch-result',d,{status:'track_unavailable'});return}
+      session.fetched.set(t.key,revision);
+      post('smart-merge-fetch-result',d,{status:'ok',key:t.key,bindingRevision:revision,text});
     }).catch(error=>{if(session?.session===d.session)post('smart-merge-fetch-result',d,{status:timedOut?'track_timeout':['track_access','track_unavailable','track_too_large','track_empty'].includes(error?.message)?error.message:'track_unavailable'})}).finally(()=>{clearTimeout(timeout);jobs.delete(d.requestId)});
   });
   document.addEventListener('yt-navigate-finish',()=>{if(!observedContext.startsWith(id()+'|'))syncObserved(null);if(session&&session.videoId!==id()){post('smart-merge-invalidated',session);stop()}});
