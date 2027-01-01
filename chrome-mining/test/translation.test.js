@@ -60,3 +60,14 @@ test('online failures are categorical and output failures retry only the active 
   assert.equal(T.onlineErrorMessage('__proto__'),'Online translation failed.');
   assert.equal(T.onlineErrorMessage('unexpected secret'),'Online translation failed.');
 });
+
+test('online batch prioritizes missing visible earlier fragments inside existing caps',()=>{
+  const cues=Array.from({length:12},(_,i)=>({start:i,end:i+1,text:'line'+i}));
+  const earlier=cues.slice(2,4);
+  assert.deepEqual(SubtitleMineTranslation.batch(cues,4,t=>t==='line2',earlier),
+    ['line4','line3','line5','line6','line7','line8','line9','line10']);
+  const huge=earlier.map((c,i)=>({...c,text:String(i).repeat(2000)}));
+  const current=[{start:4,end:5,text:'x'.repeat(2000)},...cues.slice(5)];
+  const result=SubtitleMineTranslation.batch(current,0,()=>false,huge);
+  assert.equal(result.length,3);assert.equal(result.join('').length,6000);
+});

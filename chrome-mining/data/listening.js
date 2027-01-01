@@ -54,5 +54,27 @@
     }
     return {sample,reset};
   }
-  globalThis.SubtitleMineListening={mode,plan,create,nextAfter};
+  // The mining parser already identifies complete sentences and the exact
+  // position of each cue inside that sentence. Follow only the same ordered
+  // occurrence, not merely equal sentence text (a repeated line is new).
+  function sameSentence(a,b){
+    return !!a&&!!b&&!a.nativeOnly&&!b.nativeOnly&&a.sentence===b.sentence&&
+      a.offset<b.offset&&a.offset+a.text.length<=b.offset&&
+      !a.sentence.slice(a.offset+a.text.length,b.offset).trim();
+  }
+  function createPanel(){
+    let track=null,first=-1,last=-1,enabled=false;
+    function reset(){track=null;first=-1;last=-1;enabled=false}
+    function sample(cues,index,accumulate){
+      if(index<0||!accumulate||cues[index]?.nativeOnly){reset();return index}
+      if(!enabled||track!==cues||index<last){track=cues;first=index;enabled=true}
+      last=index;
+      let start=index;
+      // A seek begins a new listening window even inside the same sentence.
+      while(start>first&&index-start<2&&sameSentence(cues[start-1],cues[start]))start--;
+      return start;
+    }
+    return {sample,reset};
+  }
+  globalThis.SubtitleMineListening={mode,plan,create,nextAfter,createPanel};
 })();

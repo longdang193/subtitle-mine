@@ -60,3 +60,34 @@ test('consumed boundary survives a small backward media-clock correction but del
   assert.equal(s.sample(ends,279.79,true,{resetClock:true}).deadline,279.8);
   assert.equal(s.sample(ends,279.805,true).pause,279.8);
 });
+
+test('sentence panel keeps only spoken fragments of the same occurrence, latest three',()=>{
+  const texts=['Earlier.','Achtet auf Anzeichen von Unterk\u00fchlung,','wie undeutliches Sprechen und irrationales Verhalten.',
+    'Ich sehe','in vielen Situationen','mit vielen Menschen','einen gro\u00dfen Unterschied','und lerne dabei.','Weiter.'];
+  const cues=SubtitleMine.miningCues(texts.map((text,i)=>row(i,i+1,text)),'de');
+  const panel=SubtitleMineListening.createPanel();
+  const starts=cues.map((_,i)=>panel.sample(cues,i,true));
+  assert.deepEqual(starts,[0,1,1,3,3,3,4,5,8]);
+  panel.reset();assert.equal(panel.sample(cues,5,true),5);
+  assert.equal(panel.sample(cues,6,true),5);
+  assert.equal(panel.sample(cues,7,true),5);
+  assert.equal(panel.sample(cues,7,true),5); // held while decoder crosses boundary
+  assert.equal(panel.sample(cues,8,true),8);
+  assert.equal(panel.sample(cues,6,true),6); // backward discontinuity
+  assert.equal(panel.sample(cues,7,false),7);
+  assert.equal(panel.sample(cues,7,true),7);
+  assert.equal(panel.sample([...cues],7,true),7);
+});
+test('repeated, overlapping, incomplete and disconnected cues do not bridge sentence panel occurrences',()=>{
+  const panel=SubtitleMineListening.createPanel();
+  const repeated=SubtitleMine.miningCues(['Wir lernen','Deutsch.','Wir lernen','Deutsch.'].map((text,i)=>row(i,i+1,text)),'de');
+  assert.deepEqual(repeated.map((_,i)=>panel.sample(repeated,i,true)),[0,0,2,2]);
+  const incomplete=SubtitleMine.miningCues([row(0,1,'We go'),row(1,2,'home')],'en');
+  assert.deepEqual(incomplete.map((_,i)=>panel.sample(incomplete,i,true)),[0,1]);
+  const overlap=SubtitleMineStreams.timeline([row(1,3,'We go'),row(2,4,'home.'),row(4,5,'Next.')],'en');
+  assert.deepEqual(overlap.map((_,i)=>panel.sample(overlap,i,true)),overlap.map((_,i)=>i));
+  const disconnected=SubtitleMine.miningCues([row(0,1,'We go'),row(4,5,'home.')],'en');
+  assert.deepEqual(disconnected.map((_,i)=>panel.sample(disconnected,i,true)),[0,1]);
+  const cjk=SubtitleMine.miningCues([row(0,1,'\u4eca\u65e5'),row(1,2,'\u306f\u6674\u308c\u3002')],'ja');
+  assert.deepEqual(cjk.map((_,i)=>panel.sample(cjk,i,true)),[0,0]);
+});
