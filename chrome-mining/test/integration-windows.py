@@ -4,6 +4,7 @@ import win32gui,win32process
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from threading import Thread
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 parser=argparse.ArgumentParser(description='Offline Chromium and native AHK integration test (Windows)')
 parser.add_argument('ai_tools_checkout', type=Path, help='Checkout containing the matching Chrome bridge')
 parser.add_argument('--ahk', type=Path, default=Path(r'C:/Program Files/AutoHotkey/v2/AutoHotkey64.exe'))
@@ -164,7 +165,7 @@ try:
    # Reproduce the actual YouTube SPA flow, where sender.url remains '/'.
    page.goto('https://www.youtube.com/')
    page.evaluate("window.originalDocument=document; history.pushState({},'', '/watch?v=fixture1');document.dispatchEvent(new Event('yt-navigate-finish'))")
-   page.wait_for_selector('#subtitle-mine-bar')
+   page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
    page.evaluate("fetch('/api/timedtext?v=fixture1&lang=de&fmt=json3').then(r=>r.json())")
    page.wait_for_function("document.querySelector('video').readyState>=2")
    page.evaluate("document.querySelector('video').currentTime=2.5")

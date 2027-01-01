@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 
 root = Path(__file__).resolve().parents[2]
 origin = 'https://www.tagesschau.de'
@@ -81,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='subtitle-tagesschau-') as tmp:
             page.route('**/*',route)
             page.goto(origin+'/multimedia')
             page.wait_for_function("[...document.querySelectorAll('video')].every(v=>v.readyState>=2)")
-            page.wait_for_selector('#subtitle-mine-bar')
+            page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
             line=page.locator('.sm-line')
 
             def seek(identifier,t,expected):

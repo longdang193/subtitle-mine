@@ -129,7 +129,7 @@
     }else streamShown=false;
   }
   const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
-  const announce=(message,error=false)=>{if(status){status.textContent=message;status.classList.toggle('sm-error',error)}transcript?.announce(message,error)};
+  const announce=(message,error=false)=>{if(status){status.textContent=!error&&message==='Click a word or drag a phrase'?'':message;status.classList.toggle('sm-error',error)}transcript?.announce(message,error)};
   // Extension-owned preference, shared across supported tabs without changing
   // the player's actual CC switch. Default preserves the existing layout.
   const nativeCaptionKey='showNativeYoutubeCaptions';
@@ -567,21 +567,25 @@
     listeningControl.value=listeningMode;listeningControl.disabled=!listeningReady;
     listeningControl.addEventListener('change',saveListeningMode);
     listeningSetting.append(node('span','','Listening'),listeningControl);
-    const controls=node('div','sm-head-controls');
+    const controls=node('div','sm-settings');controls.id='subtitle-mine-settings';controls.setAttribute('role','group');controls.setAttribute('aria-label','Subtitle Mine settings');controls.hidden=true;
+    const settingsButton=node('button','sm-settings-toggle','Settings');settingsButton.type='button';settingsButton.setAttribute('aria-controls',controls.id);settingsButton.setAttribute('aria-expanded','false');
+    settingsButton.addEventListener('click',e=>{if(e.isTrusted){controls.hidden=!controls.hidden;settingsButton.setAttribute('aria-expanded',String(!controls.hidden))}});
     const translationElements=translation.build(),mergeElements=smartMerge?.build();
     transcript=SubtitleMineTranscript.create({getState:transcriptState,peek:translation.peek,mine:captureCue,seek:transcriptSeek,
       pause:()=>{if(busy||!liveContext())return false;streams.playback(site,playerVideo,false);return true},
       layout:layoutTranscript});
     const transcriptElements=transcript.build();
-    nav.append(previous,replay,next);controls.append(captionSetting);if(mergeElements)controls.append(mergeElements.control);controls.append(listeningSetting,translationElements.controls,transcriptElements.toggle,nav);head.append(title,controls);
+    nav.append(previous,replay,next);controls.append(captionSetting);if(mergeElements)controls.append(mergeElements.control);controls.append(listeningSetting,translationElements.controls);head.append(title);
     history=node('div','sm-sentence-history');history.hidden=true;
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
-    status=node('span','sm-status','Ready');status.setAttribute('role','status');
+    status=node('span','sm-status');status.setAttribute('role','status');
     listeningNote=node('span','sm-listening-state');listeningNote.setAttribute('role','status');
     const foot=node('div','sm-foot'),keys=node('span','','Click a word or drag a phrase · Space: play/pause');
     replayHint=node('span','',' · Ctrl+Space: replay');replayHint.hidden=true;keys.append(replayHint);
-    foot.append(keys,listeningNote,status);
-    panel.append(head);if(mergeElements)panel.append(mergeElements.box,mergeElements.row);panel.append(history,line,translationElements.row,foot);if(mergeElements)panel.append(mergeElements.review);draw();
+    const actions=node('div','sm-footer-actions'),hints=node('div','sm-footer-hints');
+    actions.append(nav,transcriptElements.toggle);if(mergeElements)actions.append(mergeElements.actions);actions.append(settingsButton);
+    hints.append(keys,listeningNote,status);foot.append(actions,hints);
+    panel.append(head,history,line,translationElements.row,foot,controls);if(mergeElements)panel.append(mergeElements.box,mergeElements.row,mergeElements.review);draw();
     new ResizeObserver(layoutTranscript).observe(panel);
     panel.addEventListener('pointerdown',e=>{
       const w=e.target.closest('.sm-word');const range=wordRange(w);

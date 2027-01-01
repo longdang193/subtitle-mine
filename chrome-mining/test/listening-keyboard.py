@@ -2,6 +2,7 @@
 import json,shutil,subprocess,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 root=Path(__file__).resolve().parents[2]
 html="""<!doctype html><meta charset=utf-8><style>video{width:600px;height:340px}#below{width:700px}</style>
 <div id=movie_player><video muted src='/fixture.mp4'></video><button class=ytp-subtitles-button aria-pressed=true>CC</button></div><div id=below></div>
@@ -39,6 +40,7 @@ with tempfile.TemporaryDirectory(prefix='sm-key-arbitration-') as tmp:
                 elif '/api/timedtext?' in u:r.fulfill(status=200,content_type='application/json',body=json.dumps(track))
                 else:r.fulfill(status=404,body='')
             ctx.route('**/*',route);page.goto(url)
+            open_settings(page)
             mode=page.get_by_role('combobox',name='Listening mode')
             mode.wait_for()
             page.wait_for_function("document.querySelector('video').readyState>=3")

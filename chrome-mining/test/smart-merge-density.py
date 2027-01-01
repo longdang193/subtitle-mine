@@ -3,6 +3,7 @@ import json,shutil,subprocess,tempfile
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 root=Path(__file__).resolve().parents[2]
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
 <div id=player><div id=movie_player><video muted src='/fixture.mp4'></video><button class=ytp-subtitles-button aria-pressed=true>CC</button></div></div><div id=below></div><script>
@@ -45,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.1}',arg=t)
         def paid():return worker.evaluate('nativeCalls.length')
         def open_video():
-          page.goto(url);page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureDenseAlignment&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&document.querySelector('video').readyState>=3");seek(12.4)
+          page.goto(url);page.wait_for_selector('#subtitle-mine-bar');open_settings(page);page.evaluate("fetch('/api/timedtext?v=fixtureDenseAlignment&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&document.querySelector('video').readyState>=3");seek(12.4)
           page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Wir haben alles vorbereitet.')")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=60000)
         def warning_visible():return status_row.evaluate("e=>!e.classList.contains('sm-merge-quiet')&&e.getBoundingClientRect().height>1&&e.querySelector('.sm-merge-note').classList.contains('sm-warning')")
@@ -75,6 +76,6 @@ with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
         page.get_by_role('button',name='Change',exact=True).click();assert 'Alignment coverage not recorded' in status.inner_text() and status_row.evaluate('e=>e.getBoundingClientRect().height>1');assert not errors,errors
         # The user's reported warning is ambiguity, rather than a work limit.
         # A new video must reveal its own warning even after another is hidden.
-        page.goto('https://www.youtube.com/watch?v=fixtureAmbiguousAlignment');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureAmbiguousAlignment&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&document.querySelector('video').readyState>=3");seek(11.5);mode.press('End');active();assert paid()==0 and warning_visible() and '2 additional primary cues' in status.inner_text() and hide.is_visible();assert 'Ein Satz besteht' in line.inner_text();hide.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')") and paid()==0;change.click();assert warning_visible() and '2 additional primary cues' in status.inner_text();change.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')");assert not errors,errors
+        page.goto('https://www.youtube.com/watch?v=fixtureAmbiguousAlignment');page.wait_for_selector('#subtitle-mine-bar');open_settings(page);page.evaluate("fetch('/api/timedtext?v=fixtureAmbiguousAlignment&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&document.querySelector('video').readyState>=3");seek(11.5);mode.press('End');active();assert paid()==0 and warning_visible() and '2 additional primary cues' in status.inner_text() and hide.is_visible();assert 'Ein Satz besteht' in line.inner_text();hide.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')") and paid()==0;change.click();assert warning_visible() and '2 additional primary cues' in status.inner_text();change.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')");assert not errors,errors
         print('PASS Chromium: skipped 6000 primary cues and ambiguous alternatives; 0 AI requests, visible/dismissible warnings, keyboard and mobile close, Change details, durable metadata, current unknown warning and legacy compact/manual reuse.')
       finally:ctx.close()

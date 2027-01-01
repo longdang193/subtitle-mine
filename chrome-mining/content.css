@@ -1,11 +1,18 @@
 #subtitle-mine-bar{box-sizing:border-box;margin:10px 0 12px;border:1px solid #414141;border-radius:10px;background:#1b1b1b;color:#f1f1f1;font:14px/1.5 "Segoe UI",Arial,sans-serif;overflow:hidden}
 #subtitle-mine-bar[hidden]{display:none!important}
 #subtitle-mine-bar *{box-sizing:border-box}
-#subtitle-mine-bar .sm-head,#subtitle-mine-bar .sm-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 12px;font-size:12px;color:#b9b9b9}
-#subtitle-mine-bar .sm-head{border-bottom:1px solid #414141}
+#subtitle-mine-bar .sm-head,#subtitle-mine-bar .sm-foot{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;padding:5px 10px;font-size:12px;color:#b9b9b9}
+#subtitle-mine-bar .sm-head{padding-bottom:0}
 #subtitle-mine-bar .sm-title{font-weight:600;color:#f1f1f1}
 #subtitle-mine-bar .sm-title:before{content:"";display:inline-block;width:7px;height:7px;background:#56c5b7;border-radius:50%;margin-right:7px}
-#subtitle-mine-bar .sm-head-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#subtitle-mine-bar .sm-footer-actions,#subtitle-mine-bar .sm-footer-hints,#subtitle-mine-bar .sm-settings{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;max-width:100%}
+#subtitle-mine-bar .sm-footer-hints{gap:4px 10px;overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-settings{padding:5px 10px;border-top:1px solid #414141;background:#222;font-size:12px;color:#b9b9b9}
+#subtitle-mine-bar .sm-settings[hidden],#subtitle-mine-bar .sm-status:empty{display:none!important}
+#subtitle-mine-bar .sm-settings .sm-translation-controls{display:contents}
+#subtitle-mine-bar .sm-settings .sm-translation-option{white-space:normal;min-width:0}
+#subtitle-mine-bar .sm-settings .sm-translation-option select{max-width:min(180px,55vw)}
+#subtitle-mine-bar .sm-settings-toggle[aria-expanded=true]{border-color:#65ddd0;color:#8ce2d6}
 #subtitle-mine-bar .sm-native-caption{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
 #subtitle-mine-bar .sm-native-caption input{margin:0;accent-color:#56c5b7;cursor:pointer}
 #subtitle-mine-bar .sm-nav{display:flex;gap:5px}
@@ -26,7 +33,7 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .ytp-caption-window-co
 /* Netflix and Disney+ occupy the full viewport. Keep the mining line above
    the video rather than pushing their native player off the screen. */
 #subtitle-mine-bar.sm-stream-overlay{position:fixed;top:76px;left:50%;transform:translateX(-50%);width:min(95vw,960px);z-index:2147483640;margin:0;box-shadow:0 3px 14px #0005}
-#subtitle-mine-bar.sm-stream-overlay:has(.sm-sentence-history:not([hidden])){max-height:calc(100vh - 88px);overflow:auto;overscroll-behavior:contain}
+#subtitle-mine-bar.sm-stream-overlay:has(.sm-sentence-history:not([hidden])),#subtitle-mine-bar.sm-stream-overlay:has(.sm-settings:not([hidden])){max-height:calc(100vh - 88px);overflow:auto;overscroll-behavior:contain}
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .player-timedtext,
 html.subtitle-mine-active:not(.subtitle-mine-show-native) timed-text-override-region,
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .hive-subtitle-renderer-wrapper,
@@ -93,7 +100,7 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player vid
 #subtitle-mine-bar .sm-merge-fields label{min-width:0}#subtitle-mine-bar .sm-merge-fields select{max-width:min(220px,42vw)}
 #subtitle-mine-bar .sm-merge-status{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:6px 12px;background:#1a302c;color:#8ce2d6;font-size:12px;border-bottom:1px solid #414141}
 #subtitle-mine-bar .sm-merge-mode-controls{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;max-width:100%;min-width:0}
-#subtitle-mine-bar .sm-merge-mode-controls [hidden]{display:none!important}
+#subtitle-mine-bar .sm-merge-mode-controls [hidden],#subtitle-mine-bar .sm-merge-mode-controls:not(:has(>button:not([hidden]))){display:none!important}
 /* Visually collapse a successful status while retaining its live region for screen readers. */
 #subtitle-mine-bar .sm-merge-status.sm-merge-quiet{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap}
 #subtitle-mine-bar .sm-merge-note{flex:1;overflow-wrap:anywhere}#subtitle-mine-bar .sm-merge-note.sm-error{color:#ffc19d}

@@ -3,6 +3,7 @@ import json,shutil,subprocess,tempfile,sys
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from playwright.sync_api import sync_playwright
+from fixture_settings import open_settings
 root=Path(__file__).resolve().parents[2]
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
 <div id=player><div id=movie_player><video muted src='/fixture.mp4'></video><button class=ytp-subtitles-button aria-pressed=true>CC</button></div></div><div id=below></div><script>
@@ -63,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
           return body
         def active():page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Smart Merge active')",timeout=60000)
         def start(video='coverage1',expect_failure=False):
-          page.goto('https://www.youtube.com/watch?v='+video);page.wait_for_selector('#subtitle-mine-bar')
+          page.goto('https://www.youtube.com/watch?v='+video);page.wait_for_selector('#subtitle-mine-bar');open_settings(page)
           page.evaluate("extra=>fetch('/api/timedtext?v='+new URL(location.href).searchParams.get('v')+'&lang=de&fmt=json3&revision=A'+extra)",'&unadvertised=1' if video=='coverageRetrySource' else '');page.wait_for_function("document.querySelector('video').readyState>=3")
           print('Fixture ready:',page.locator('.sm-line').inner_text(),flush=True)
           seek(1260.4);page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Mein Lieblingsmesser')")
@@ -75,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         def collapsed():return status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')&&e.getBoundingClientRect().height<=1")
         def assert_compact_success():
           assert collapsed() and change.is_visible() and change.get_attribute('aria-expanded')=='false' and not hide.is_visible()
-          assert change.evaluate("e=>!!e.closest('.sm-head-controls')")
+          assert change.evaluate("e=>!!e.closest('.sm-footer-actions')")
           assert status.evaluate("e=>e.getAttribute('role')==='status'&&!e.closest('[hidden]')") # live announcement stays accessible
           before=count();change.press('Enter');assert not collapsed() and change.get_attribute('aria-expanded')=='true';assert status_row.evaluate('e=>e.getBoundingClientRect().height>1')
           assert page.get_by_role('combobox',name='Primary track').is_visible();change.press('Enter');assert collapsed() and change.get_attribute('aria-expanded')=='false';assert count()==before
@@ -161,6 +162,8 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         if '--cache-race-only' in sys.argv:
           competing_cache_regressions();assert not errors,errors;raise SystemExit(0)
         start();assert count()==64 and 630 in calls()[0]['ids'];assert len({i for c in calls() for i in c['ids']})==512
+        settings_toggle=page.get_by_role('button',name='Settings',exact=True)
+        settings_toggle.click();assert settings_toggle.get_attribute('aria-expanded')=='false' and not mode.is_visible() and change.is_visible() and download.is_visible()
         partial_srt=check_download(True)
         assert '512/1206 eligible cues' in status.inner_text() and 'cap reached' in status.inner_text() and 'suggestions only' in status.inner_text();assert '1/1' in coverage.inner_text();assert more.is_visible() and not collapsed() and change.is_visible() and not hide.is_visible()
         if '--compact-status-only' in sys.argv:page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-partial-status.png'))
@@ -173,7 +176,10 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         ok=[i for c in calls() if not c['fail'] for i in c['ids']];assert len(ok)==1206 and len(set(ok))==1206
         page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('saved locally')")
         complete_srt=check_download(False);assert complete_srt==partial_srt
+        open_settings(page)
         mode.press('Home');assert not change.is_visible() and not status_row.is_visible() and not download.is_visible();mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Cached Smart Merge reused')");assert count()==152;assert_compact_success();assert check_download(False)==complete_srt
+        settings_toggle.click();assert not mode.is_visible() and change.is_visible() and download.is_visible() and collapsed()
+        assert check_download(False)==complete_srt;assert_compact_success()
         if '--compact-status-only' in sys.argv:page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-compact-success.png'))
         page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');assert collapsed()
         if '--compact-status-only' in sys.argv:
