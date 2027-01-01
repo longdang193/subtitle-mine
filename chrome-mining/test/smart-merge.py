@@ -314,6 +314,9 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             page.wait_for_timeout(100)
           else:raise AssertionError('The corrected pair was not cached')
           corrected=next(e['result']['rows'][3] for e in cached['entries'] if len(e['result']['rows'])==688);assert corrected['start']==12 and corrected['end']==13.5 and corrected['text']=='Ah, Nudeln, mein Lieblingsessen.'
+          with page.expect_download() as export:page.get_by_role('button',name='Download SRT',exact=True).click()
+          exported=export.value.path().read_bytes().decode('utf-8');assert export.value.suggested_filename.endswith('smart-merge.srt')
+          assert '00:00:12,000 --> 00:00:13,500\r\nAh, Nudeln, mein Lieblingsessen.' in exported and '\r\nMein Lieblingsmesser.\r\n' not in exported and len(exported.strip().split('\r\n\r\n'))==688 and paid()==before+2
           mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+2;assert 'Lieblingsessen' in line.inner_text()
           # Previously cached edge gap from an identical ordered source pair:
           # project out only obsolete supporting ID when reusing; no paid call.
