@@ -19,6 +19,20 @@
     }
     if(!out.length)throw Error('empty_track');return out;
   }
+  // JSON3 may return HTTP 200 with an empty body or non-caption payload,
+  // and timed events may be interleaved. Validate before invoking the shared
+  // parser. Sort the actual events before it trims adjacent timing intervals;
+  // no timestamps are guessed or created.
+  function parseSite(body,parse){
+    if(typeof body!=='string'||!body.trim())throw Error('track_empty');
+    let data;try{data=JSON.parse(body)}catch{throw Error('track_format')}
+    if(!data||!Array.isArray(data.events))throw Error('track_format');
+    if(data.events.length>maxRows*5)throw Error('track_too_large');
+    const events=data.events.filter(e=>e&&Array.isArray(e.segs)&&Number.isFinite(e.tStartMs)&&e.segs.every(s=>s&&typeof (s.utf8??'')==='string'));
+    if(!events.length)throw Error('track_empty');
+    if(events.some((e,i)=>i>0&&e.tStartMs<events[i-1].tStartMs))events.sort((a,b)=>a.tStartMs-b.tStartMs);
+    try{return clean(parse({events}))}catch(error){if(['empty_track','track_too_large','unordered_track'].includes(error?.message))throw error;throw Error('track_format')}
+  }
   function parseUpload(body,name){
     if(typeof body!=='string'||body.length>maxBytes||!(/\.(srt|vtt)$/i.test(name)))throw Error('invalid_file');
     const vtt=/\.vtt$/i.test(name),text=body.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
@@ -119,7 +133,8 @@
     let changes=0;for(let i=0;i<a.length;i++){if(a[i]===b[i])continue;if(++changes>2||!oneEdit(a[i],b[i])||/\d/u.test(a[i]+b[i])||protectedWords.test(a[i])||protectedWords.test(b[i]))return false}return true;
   }
   function batches(rows,reviewAll=false,contextLength=0){const out=[];let batch=[],length=0;
-    for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||!nativeText(primary,1200)||!nativeText(support,1200)||(!reviewAll&&(!support||primary===support)))continue;
+    for(const r of rows){const primary=r.primary?.text||'',support=r.support;if(!primary||(!reviewAll&&(!support||primary===support)))continue;
+      if(!nativeText(primary,1200)||!nativeText(support,1200)){r.review??={proposal:'',reason:'Caption exceeds the safe AI text limit or contains unsupported control characters. Keep the original or edit after listening.'};continue}
       const size=primary.length+support.length;if(batch.length>=8||length+size+contextLength>6000){out.push(batch);batch=[];length=0}batch.push({id:r.id,primary,support});length+=size;
     }if(batch.length)out.push(batch);return out;
   }
@@ -166,5 +181,5 @@
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,lang,supported,nativeText,clean,parseUpload,alignment,plan,batches,apply,materialize,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,apply,materialize,digest,validNative};
 })();

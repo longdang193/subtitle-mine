@@ -13,7 +13,7 @@
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
   const translation=SubtitleMineTranslationUI.create(translationState,()=>transcript?.translationChanged());
-  const smartMerge=youtube?SubtitleMineSmartMergeUI.create({getState:()=>({id:watchId(),video:playerVideo,sourceKey:sourceTrackKey,lang:originalLang,raw:originalRaw,valid:!!liveContext()}),
+  const smartMerge=youtube?SubtitleMineSmartMergeUI.create({getState:()=>({id:watchId(),video:playerVideo,sourceKey:sourceTrackKey,lang:originalLang,raw:originalRaw,rawText:trackText,valid:!!liveContext()}),
     install:(raw,lang,key)=>setMergedTrack(raw,lang,key),restore:()=>{if(mergedKey&&originalRaw)setMergedTrack(originalRaw,originalLang,'')},seek:time=>{if(canSeek())seekIndex(SubtitleMine.displayedLine(cues,time))}}):null;
   function setMergedTrack(raw,lang,key){
     if(!youtube||!originalRaw)return;

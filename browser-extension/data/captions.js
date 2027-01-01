@@ -6,7 +6,7 @@
 // shortcut: json3 only (what the desktop web player asks for); add srv3/XML if a track ever arrives in it.
 function parseCaptions(body) {
   const lines = [];
-  for (const event of JSON.parse(body).events || []) {
+  for (const event of (typeof body === 'string' ? JSON.parse(body) : body).events || []) {
     if (!event.segs || event.tStartMs == null) continue;
     const text = event.segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
     if (!text) continue;

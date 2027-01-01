@@ -95,3 +95,19 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player vid
 #subtitle-mine-bar .sm-merge-note{flex:1;overflow-wrap:anywhere}#subtitle-mine-bar .sm-merge-note.sm-error{color:#ffc19d}
 #subtitle-mine-bar .sm-merge-context{border-top:1px solid #414141;padding-top:5px}#subtitle-mine-bar .sm-merge-context summary{cursor:pointer}#subtitle-mine-bar .sm-merge-context input[type=text],#subtitle-mine-bar .sm-merge-context textarea,#subtitle-mine-bar .sm-merge-review textarea,#subtitle-mine-bar .sm-merge-review select{display:block;width:100%;margin:5px 0;padding:5px 7px;background:#292929;border:1px solid #484848;border-radius:4px;color:#f1f1f1;font:inherit;min-width:0}
 #subtitle-mine-bar .sm-merge-context-info,#subtitle-mine-bar .sm-merge-review p{margin:4px 0}#subtitle-mine-bar .sm-merge-candidate{flex:1;min-width:100px;white-space:normal;text-align:left;overflow-wrap:anywhere}#subtitle-mine-bar .sm-merge-candidate[aria-pressed=true]{border-color:#65ddd0;background:#163b35}
+
+/* Keep optional settings compact and prevent inline help from colliding with controls. */
+#subtitle-mine-bar .sm-merge-config,#subtitle-mine-bar .sm-merge-review{box-sizing:border-box;min-width:0;gap:7px;padding:8px 10px}
+#subtitle-mine-bar .sm-merge-context{min-width:0}
+#subtitle-mine-bar .sm-merge-context-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:7px;max-width:760px;margin:6px 0}
+#subtitle-mine-bar .sm-merge-input{display:flex;flex-direction:column;gap:3px;min-width:0;align-items:stretch}
+#subtitle-mine-bar .sm-merge-context-grid input[type=text],#subtitle-mine-bar .sm-merge-context-grid textarea{box-sizing:border-box;margin:0;width:100%;min-width:0;resize:vertical}
+#subtitle-mine-bar .sm-merge-review-all{display:flex;align-items:flex-start;gap:6px;max-width:100%;margin:8px 0;white-space:normal}
+#subtitle-mine-bar .sm-merge-review-all input{flex:0 0 auto;margin:2px 0 0}
+#subtitle-mine-bar .sm-merge-cache-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+#subtitle-mine-bar .sm-merge-cache-row small{flex:1 1 190px;overflow-wrap:anywhere;line-height:1.35}
+#subtitle-mine-bar .sm-merge-cache-row button{flex:0 0 auto;max-width:100%}
+#subtitle-mine-bar .sm-merge-cache-note{display:block;margin-top:4px;line-height:1.35;overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-merge-cache-note:empty{display:none}
+#subtitle-mine-bar .sm-merge-disclosure{line-height:1.35;overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-merge-note{min-width:0;flex:1 1 200px;line-height:1.35}

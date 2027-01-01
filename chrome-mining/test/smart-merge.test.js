@@ -83,3 +83,22 @@ test('YouTube multi-audio catalog requires exact active association and excludes
  const commentary=probe('de.commentary',groups);assert.equal(commentary.associationBlocked,true);assert.equal(commentary.tracks.length,0);
  const missing=probe('de.dialogue',[],[{id:'de.dialogue'},{id:'de.commentary'}]);assert.equal(missing.associationBlocked,true);assert.equal(missing.tracks.length,0);
 });
+
+
+test('site JSON3 validation distinguishes empty, malformed and interleaved timed events',()=>{
+ const parse=body=>body.events.flatMap(e=>e.segs.map(s=>row(e.tStartMs/1000,(e.tStartMs+e.dDurationMs)/1000,s.utf8)));
+ assert.throws(()=>M.parseSite('',parse),/track_empty/);assert.throws(()=>M.parseSite('<html>denied</html>',parse),/track_format/);assert.throws(()=>M.parseSite('{}',parse),/track_format/);
+ assert.deepEqual(M.parseSite(JSON.stringify({events:[{tStartMs:3000,dDurationMs:500,segs:[{utf8:'Later.'}]},{tStartMs:1000,dDurationMs:500,segs:[{utf8:'Earlier.'}]}]}),parse),[row(1,1.5,'Earlier.'),row(3,3.5,'Later.')]);
+});
+test('diagnostic categorizes native failure and never prints untrusted provider error text',()=>{
+ require('../data/smart-merge-cache.js');require('../data/smart-merge-ui.js');const message=SubtitleMineSmartMergeUI.errorMessage;
+ for(const code of ['provider_server_error','provider_error','response_truncated','invalid_json','merge_count_mismatch','invalid_merge','empty_response','provider_refused'])assert.match(message(Error(code),'AI review'),new RegExp(`AI review: ${code}`));
+ assert.match(message(Object.assign(Error('track_empty'),{stage:'support'}),'primary'),/support: track_empty/);
+ assert.ok(!message(Error('secret API key and text'),'bridge').includes('secret'));assert.match(message(Error('secret API key and text'),'bridge'),/bridge: unexpected/);
+});
+
+
+test('oversize or unsupported control caption is isolated to review instead of blocking valid batch',()=>{
+ const p=M.plan([row(1,2,'a'.repeat(1201)),row(3,4,'Unsafe\u0080 text.'),row(5,6,'Healthy caption')],[row(1,2,'b'.repeat(1201)),row(3,4,'Safe text.'),row(5,6,'Healthy caption.')]);const batches=M.batches(p.rows,true);
+ assert.equal(batches.length,1);assert.deepEqual(batches[0].map(x=>x.id),[2]);assert.ok(p.rows[0].review);assert.ok(p.rows[1].review);
+});
