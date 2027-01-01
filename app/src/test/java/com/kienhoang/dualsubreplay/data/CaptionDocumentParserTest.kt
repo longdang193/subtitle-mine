@@ -130,6 +130,40 @@ class CaptionDocumentParserTest {
         assertEquals(3_000L, words.last().endMs)
     }
 
+    @Test fun sparseAndNonMonotonicAnchorsKeepExistingClippingInBothFormats() {
+        val json = """
+            {"events":[{"tStartMs":1000,"dDurationMs":5000,"segs":[
+                {"utf8":"A ","tOffsetMs":0},{"utf8":"B "},
+                {"utf8":"C ","tOffsetMs":1200},{"utf8":"D ","tOffsetMs":1200},
+                {"utf8":"E ","tOffsetMs":800},{"utf8":"F"}
+            ]}]}
+        """.trimIndent()
+        val xml = """
+            <timedtext><body><p t="1000" d="5000">
+                <s t="0">A </s><s>B </s><s t="1200">C </s><s t="1200">D </s><s t="800">E </s><s>F</s>
+            </p></body></timedtext>
+        """.trimIndent()
+        val expected = listOf(
+            SubtitleWord("A", 1000, 2200),
+            SubtitleWord("E", 2200, 2600),
+            SubtitleWord("F", 2600, 6000),
+        )
+        assertEquals(expected, CaptionDocumentParser.parse(json).single().words)
+        assertEquals(expected, CaptionDocumentParser.parse(xml).single().words)
+    }
+
+    @Test fun denseTimedChunksPreserveEveryAnchor() {
+        val count = 2000
+        val chunks = (0 until count).joinToString(",") { index ->
+            """{"utf8":"word ", "tOffsetMs":${index * 100}}"""
+        }
+        val json = """{"events":[{"tStartMs":1000,"dDurationMs":${count * 100},"segs":[$chunks]}]}"""
+        val expected = (0 until count).map { index ->
+            SubtitleWord("word", 1000L + index * 100L, 1100L + index * 100L)
+        }
+        assertEquals(expected, CaptionDocumentParser.parse(json).single().words)
+    }
+
     @Test fun legacyXmlHasNoWordTimings() {
         val xml = """
             <transcript>

@@ -8,6 +8,8 @@ object SubtitleMerger {
     private const val MAX_AI_SENTENCE_MS = 18_000L
     private const val MAX_AI_SEGMENT_WORDS = 60
     private const val MIN_TIMED_WORD_TEXT_COVERAGE = 0.85f
+    private val whitespaceRun = Regex("\\s+")
+    private val markupTag = Regex("<[^>]+>")
     private val sentenceEnding = Regex("[.!?。！？…][\\\"'’”)]*$")
 
     private val clauseConjunctions =
@@ -82,7 +84,7 @@ object SubtitleMerger {
         var speechEnd = speechEnds.first()
         var firstCue = 0
         var text = clean(ordered.first().text)
-        var pendingWords = preparedCueWords(ordered.first(), speechEnds.first())
+        var pendingWords = preparedCueWords(ordered.first(), text, speechEnds.first())
 
         fun flush() {
             if (text.isNotBlank()) {
@@ -137,14 +139,14 @@ object SubtitleMerger {
                 end = cue.endMs
                 speechEnd = speechEnds[index]
                 text = nextText
-                pendingWords = preparedCueWords(cue, speechEnds[index])
+                pendingWords = preparedCueWords(cue, nextText, speechEnds[index])
             } else {
                 // The new tail starts inside this cue. Its start time is a conservative bound.
                 if (aiJoins != null && sentenceBreak.containsMatchIn(nextText)) tailStartMs = cue.startMs
                 text += separator(text.lastOrNull(), nextText.firstOrNull()) + nextText
                 end = maxOf(end, cue.endMs)
                 speechEnd = maxOf(speechEnd, speechEnds[index])
-                pendingWords += preparedCueWords(cue, speechEnds[index])
+                pendingWords += preparedCueWords(cue, nextText, speechEnds[index])
             }
         }
         flush()
@@ -200,9 +202,9 @@ object SubtitleMerger {
      */
     private fun preparedCueWords(
         cue: RawCaptionCue,
+        cueText: String,
         speechEndMs: Long,
     ): List<SubtitleWord> {
-        val cueText = clean(cue.text)
         val sorted =
             cue.words
                 .filter { word -> word.text.isNotBlank() }
@@ -264,7 +266,7 @@ object SubtitleMerger {
         var searchFrom = 0
         var matchedCharacters = 0
         words.forEach { word ->
-            val token = word.text.replace(Regex("\\s+"), " ").trim()
+            val token = word.text.replace(whitespaceRun, " ").trim()
             if (token.isEmpty()) return@forEach
             // A capitalized first occurrence may precede an exact lower-case repeat.
             val start = text.indexOf(token, searchFrom, ignoreCase = true)
@@ -278,8 +280,8 @@ object SubtitleMerger {
 
     private fun clean(text: String): String =
         text
-            .replace(Regex("<[^>]+>"), "")
-            .replace(Regex("\\s+"), " ")
+            .replace(markupTag, "")
+            .replace(whitespaceRun, " ")
             .trim()
 
     private fun separator(
@@ -541,7 +543,7 @@ object SubtitleMerger {
             // CJK runs have no word boundaries; cut on fixed character windows.
             return text.chunked(safeMax)
         }
-        val words = text.split(Regex("\\s+"))
+        val words = text.split(whitespaceRun)
         val wrapped = mutableListOf<String>()
         var current = StringBuilder()
         words.forEach { word ->
