@@ -6,6 +6,11 @@
   ];
   const languages=new Set(languageOptions.map(([code])=>code));
   const modes=new Set(['off','auto','site','local','online']);
+  const fixedOrigins=new Map([['online','Online AI'],['local','Local AI'],['site','Site captions']]);
+  // In mixed/auto mode the source can vary per cue. A matching fixed-mode
+  // label only repeats the visible Translation selector. Keep unexpected
+  // provenance labels visible rather than concealing a different source.
+  const showOriginBadge=(mode,label)=>!!label&&fixedOrigins.get(mode)!==label;
   function code(value){
     const base=typeof value==='string'?value.toLowerCase().split('-')[0]:'';
     return languages.has(base)?base:'';
@@ -152,5 +157,5 @@
     }
     return {run,cached,dispose,peek:(source,target,text)=>cache.get(JSON.stringify([source,target,text]))??null};
   }
-  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine,onlineErrorMessage,retrySingleCaption};
+  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine,onlineErrorMessage,retrySingleCaption,showOriginBadge};
 })();

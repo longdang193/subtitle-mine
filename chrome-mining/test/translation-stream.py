@@ -91,6 +91,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             seek(1.5)
             page.get_by_role('button',name='Mine gute',exact=True).wait_for()
             row=page.locator('.sm-translation-line')
+            badge=row.locator('.sm-translation-origin')
             mode=page.get_by_role('combobox',name='Translation',exact=True)
             assert not row.is_visible() and counts['site']==0
             def choose(box,value):
@@ -104,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             choose(mode,'auto')
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='A good question.'")
             assert counts['site']==1
-            assert page.locator('.sm-translation-origin').inner_text()=='Site captions'
+            assert badge.inner_text()=='Site captions' and badge.is_visible()
             assert page.locator('.sm-line').inner_text()=='Eine gute Frage.'
             page.get_by_role('button',name='Mine gute',exact=True).click()
             page.wait_for_function("document.querySelector('.sm-status').textContent.includes('Captured')")
@@ -122,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             assert counts['site']==2 and page.evaluate("document.documentElement.dataset.aiCreate===undefined")
             page.get_by_role('button',name='Prepare local AI',exact=True).click()
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine neue Antwort.'")
-            assert page.locator('.sm-translation-origin').inner_text()=='Local AI'
+            assert badge.inner_text()=='Local AI' and badge.is_visible()
             assert page.evaluate('document.documentElement.dataset.aiCreate')=='1'
             seek(1.5)
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine gute Frage.'")
@@ -135,6 +136,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             choose(mode,'local')
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='AI vi: Eine neue Antwort.'")
             assert page.evaluate('document.documentElement.dataset.aiCalls')=='2'
+            assert badge.text_content()=='Local AI' and not badge.is_visible()
             # A new language starts a local operation. Switch to an available
             # site track before the old AI result arrives; it must never win.
             choose(mode,'local')
@@ -150,10 +152,12 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             seek(1.5)
             choose(mode,'online')
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online en: Eine gute Frage.'")
+            assert badge.text_content()=='Online AI' and not badge.is_visible()
             assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==1
             assert worker.evaluate("received.at(-1).payload.texts")==['Eine gute Frage.','Eine neue Antwort.']
             seek(4.5)
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online en: Eine neue Antwort.'")
+            assert badge.text_content()=='Online AI' and not badge.is_visible()
             assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==1
             choose(page.get_by_role('combobox',name='Translate to'),'fr')
             choose(page.get_by_role('combobox',name='Translate to'),'vi')
@@ -162,12 +166,14 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             choose(page.get_by_role('combobox',name='Translate to'),'es')
             page.get_by_role('button',name='Retry online AI',exact=True).wait_for()
             assert page.locator('.sm-translation-text').inner_text()=='The AI provider returned an HTTP error. Check the provider connection.'
+            assert not badge.is_visible() and row.is_visible()
             failed=worker.evaluate("received.filter(m=>m.payload.type==='translate').length")
             seek(1.5);page.wait_for_timeout(600)
             assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==failed
             worker.evaluate("onlineFail=''")
             page.get_by_role('button',name='Retry online AI',exact=True).click()
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online es: Eine gute Frage.'")
+            assert not badge.is_visible()
             # Wrong-count/JSON failures pause requests, give actionable status,
             # and the next explicit Retry asks only for the current cue.
             worker.evaluate("onlineFail='translation_count_mismatch'")

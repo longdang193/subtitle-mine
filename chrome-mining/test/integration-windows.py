@@ -187,7 +187,7 @@ try:
    page.get_by_role('button',name='Mine interessant',exact=True).wait_for()
    mode=page.get_by_role('combobox',name='Translation',exact=True)
    mode.click();page.keyboard.press('End');page.keyboard.press('Enter')
-   page.wait_for_function("document.querySelector('.sm-translation-origin').textContent==='Online AI'",timeout=15000)
+   page.wait_for_function("document.querySelector('.sm-translation-origin').textContent==='Online AI'&&document.querySelector('.sm-translation-origin').hidden",timeout=15000)
    assert page.locator('.sm-translation-text').inner_text()=='EN: Was ich auch interessant finde:'
    assert len(provider_calls)==count+1, provider_calls
    assert provider_calls[-1]['texts']==['Was ich auch interessant finde:','Beim Haustausch lernt man ein Land','ganz anders kennen.']
