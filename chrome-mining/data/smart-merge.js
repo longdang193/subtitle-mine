@@ -107,10 +107,19 @@
     return .72*(2*intersection(x.grams,y.grams)/(x.chars+y.chars))+.28*(2*intersection(x.words,y.words)/(x.tokens.length+y.tokens.length));
   }
   const continuation=(a,b)=>b.start-a.end<=1.5&&(/[,;:]\s*$/u.test(a.text)||(!/[.!?]\s*$/u.test(a.text)&&/^\p{Ll}/u.test(b.text.trim())));
+  const tokenList=text=>norm(text).split(' ').filter(Boolean);
+  function suffixEquals(words,tail){return tail.length>0&&words.length>=tail.length&&tail.every((t,i)=>words[words.length-tail.length+i]===t)}
+  function prefixEquals(words,head){return head.length>0&&head.every((t,i)=>words[i]===t)}
+  function rollingBoundary(previous,next){
+    if(next.start>=previous.end-.08)return false;
+    const left=tokenList(previous.text),right=tokenList(next.text);
+    for(let n=1;n<=Math.min(4,left.length,right.length);n++)if((n>=2||right[0].length>=6)&&suffixEquals(left,right.slice(0,n)))return true;
+    return false;
+  }
   function sequenceGroups(rows,limits){
     const groups=[];let chars=0;
     for(let i=0;i<rows.length;i++){const group=[];let text='';for(let n=1;n<=Math.min(sequenceLimits.group,rows.length-i);n++){
-      const last=rows[i+n-1];if(n>1&&last.start-rows[i+n-2].end>1.5)break;
+      const last=rows[i+n-1];if(n>1&&(last.start-rows[i+n-2].end>1.5||rollingBoundary(rows[i+n-2],last)))break;
       text+=(n>1?' ':'')+last.text;if(text.length>1200||!nativeText(text,1200))break;
       chars+=text.length;if(chars>limits)return null;
       const end=Math.max(...rows.slice(i,i+n).map(r=>r.end));group.push({start:rows[i].start,end,mid:(rows[i].start+end)/2,text,f:sequenceFeatures(text)});
@@ -386,6 +395,9 @@
     const lead=language==='de'?/^(?:Ah|Ach|Oh|Aha),\s+(\p{Lu}[\p{Ll}\p{M}]{3,15}),\s+/u:/^(?:Ah|Oh|Aha),\s+(\p{L}[\p{L}\p{M}]{3,15}),\s+/u;
     const leading=lead.exec(q.text),content=leading?.[1];
     if(old.length<2||old.length>10||extra!==2||!content||/^(?:genau|natürlich|okay|richtig|morgen|heute|gestern|wirklich|ja|well|right|exactly|really|okay|sure|today|tomorrow|yesterday)$/iu.test(content)||next.some(w=>!plainWord.test(w)))return false;
+    // Do not copy a rolling/repeated leading fragment already present in an
+    // adjacent cue, even if the remaining compound correspondence is strong.
+    const prefixWords=next.slice(0,extra);if([a[h-1],b[k-1]].some(r=>r&&suffixEquals(tokenList(r.text),prefixWords)))return false;
     let changed=-1,common=false;
     for(let i=0;i<old.length;i++){const word=next[i+extra];if(old[i]===word){if(word.length>=4)common=true;continue}if(changed>=0||!closeLongCompound(old[i],word)||protectedNameWord(old[i],language)||protectedNameWord(word,language))return false;changed=i}
     if(!common||changed<0)return false;
@@ -463,11 +475,12 @@
     // a lexical change must still refer to the same nearby utterance. A later
     // or widely separated distinct line is a proposal only.
     const gap=p.start-q.end,overlap=Math.min(p.end,q.end)-Math.max(p.start,q.start);
-    if(overlap<=.08&&(gap<0||gap>.25||after!==sequence[position+1]||after.i!==pair.i+pair.k||after.j!==pair.j+pair.l||q.end-q.start>3*(p.end-p.start))||Math.abs(p.start-q.start)>2.5||q.end-q.start>6||p.end-p.start>6||supportRows.some((r,i)=>i>0&&r.start<supportRows[i-1].end-.08)||contradictions[0][pair.i-1]>Math.min(p.start,q.start)||Math.max(p.end,q.end)>(a[pair.i+1]?.start??Infinity))return null;
+    if(overlap<=.08&&(gap<0||gap>.25||after!==sequence[position+1]||after.i!==pair.i+pair.k||after.j!==pair.j+pair.l||q.end-q.start>3*(p.end-p.start))||Math.abs(p.start-q.start)>2.5||q.end-q.start>6||p.end-p.start>6||supportRows.some((r,i)=>i>0&&(r.start<supportRows[i-1].end-.08||/[.!?]\s*$/u.test(supportRows[i-1].text)))||contradictions[0][pair.i-1]>Math.min(p.start,q.start)||Math.max(p.end,q.end)>(a[pair.i+1]?.start??Infinity))return null;
     const excerpts=[before.primary,after.primary].map(identity);if(excerpts.some(t=>!nativeText(t,160)||t.isWellFormed?.()===false))return null;
     const repaired=repeatedLongRepair(p.text,q.text,...excerpts);
     const repeated=!!repaired&&!protectedNameWord(repaired.old,language)&&!protectedNameWord(repaired.next,language)&&!oldVariantNearby(a,contradictions[0],pair.i,repaired.old)&&!oldVariantNearby(b,contradictions[1],pair.j,repaired.old,pair.j+pair.l);
-    if(!leadingExpansion(a,b,pair.i,pair.j,pair.l,q.text,language,contradictions)&&!repeated&&!exactTrailingExpansion(p.text,q.text))return null;
+    const trailing=exactTrailingExpansion(p.text,q.text)&&![a[pair.i+1],b[pair.j+pair.l]].some(r=>r&&prefixEquals(tokenList(r.text),tokenList(q.text.slice(p.text.length))));
+    if(!leadingExpansion(a,b,pair.i,pair.j,pair.l,q.text,language,contradictions)&&!repeated&&!trailing)return null;
     // Retain a source interval only if the existing cache can restore either
     // alternative without overlap. Otherwise display at the observed primary
     // cue interval, which is not an invented support timestamp.

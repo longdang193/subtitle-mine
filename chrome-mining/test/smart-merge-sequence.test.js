@@ -34,3 +34,10 @@ test('safe general sequence lexical evidence is not limited to names or compound
   const p=[row(1,2,'Das ist der Anfang.'),row(5,6,before),row(8,9.2,a),row(11,12,after),row(15,16,'Das ist das Ende.')],s=p.map((r,i)=>i===2?{...r,text:b}:r);const r=pick(p,s).target;assert.equal(r.text,accept?b:a,a+' / '+b);
  }
 });
+
+
+test('rolling source boundaries and already displayed leading/trailing words are not silently duplicated',()=>{
+ const overlap=targetFixture();overlap.s[2]=row(7.28,8.2,'Ah, Nudeln,');overlap.s[3]=row(7.98,8.99,'Nudeln, mein Lieblingsessen.');const aligned=M.sequenceAlignment(overlap.p,overlap.s);assert.ok(!aligned.pairs.some(q=>q.support?.includes('Nudeln, Nudeln,')));assert.equal(pick(overlap.p,overlap.s).target.text,overlap.p[2].text);
+ const prefix=targetFixture();prefix.p[1]=row(5,6,'Ah, Nudeln,');prefix.s[1]=prefix.p[1];assert.equal(pick(prefix.p,prefix.s).target.text,prefix.p[2].text);
+ const a=[row(1,2,'Das ist der Anfang.'),row(5,6,'Das Wetter ist schön.'),row(8,9.2,'Wir gehen heute Abend gemeinsam'),row(11,12,'weiter spazieren.'),row(15,16,'Das ist das Ende.')],b=a.map((r,i)=>i===2?{...r,text:'Wir gehen heute Abend gemeinsam weiter spazieren.'}:r);assert.equal(pick(a,b).target.text,a[2].text);
+});
