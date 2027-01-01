@@ -248,6 +248,14 @@
     function update(allowDownload=false,state=null){
       if(!row)return;
       const s=state||getState(),hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||!!s.cue.nativeOnly;
+      // A native translated track can finish while Smart Merge is displaying
+      // a different caption source. Make that pending original eligible for
+      // refetch/reuse when the user returns to Original (the page keeps its
+      // bounded successful track). Do not mislabel it as a merged translation.
+      if(s.smartMerged&&historyState&&!historyState.smartMerged&&historyState.site==='youtube'){
+        const previous=trackKey(historyState);if(typeof siteRequests.get(previous)==='number')siteRequests.delete(previous);
+        clearTimeout(timer);timer=null;timerKey=null;
+      }
       historyState=s;
       if(row.hidden!==hidden)row.hidden=hidden;
       if(hidden){lastAlignment=null;if(nativeCache&&!nativeCacheValid(s))clearNativeCache();render('');return}
