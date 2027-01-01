@@ -135,16 +135,19 @@ internal object CaptionDocumentParser {
         if (chunks.isEmpty() || cueEndMs <= cueStartMs) return emptyList()
         val words = mutableListOf<SubtitleWord>()
         var cursorMs = cueStartMs
+        var nextAnchor = 0
 
         chunks.forEachIndexed { index, chunk ->
             val anchoredStart = chunk.offsetMs?.let(cueStartMs::plus)
             val chunkStart = maxOf(cursorMs, anchoredStart ?: cursorMs)
                 .coerceIn(cueStartMs, cueEndMs)
-            val nextAnchoredStart = chunks
-                .asSequence()
-                .drop(index + 1)
-                .mapNotNull { next -> next.offsetMs?.let(cueStartMs::plus) }
-                .firstOrNull()
+            // The next anchor can only move forward. Do not start a new
+            // sequence at the beginning of the cue for every chunk.
+            if (nextAnchor <= index) {
+                nextAnchor = index + 1
+                while (nextAnchor < chunks.size && chunks[nextAnchor].offsetMs == null) nextAnchor++
+            }
+            val nextAnchoredStart = chunks.getOrNull(nextAnchor)?.offsetMs?.let(cueStartMs::plus)
             val desiredEnd = when {
                 nextAnchoredStart != null -> nextAnchoredStart
                 index == chunks.lastIndex -> cueEndMs
@@ -200,7 +203,7 @@ internal object CaptionDocumentParser {
         }
     }
 
-    private fun String.normalizeCaptionText(): String = replace(Regex("\\s+"), " ").trim()
+    private fun String.normalizeCaptionText(): String = replace(WHITESPACE_RUN, " ").trim()
 
     private val LEGACY_TEXT_REGEX = Regex(
         """<text\b([^>]*)>(.*?)</text>""",
@@ -216,6 +219,7 @@ internal object CaptionDocumentParser {
     )
     internal const val DEFAULT_WORD_DURATION_MS = 400L
     internal const val MIN_WORD_DURATION_MS = 60L
+    private val WHITESPACE_RUN = Regex("\\s+")
     private val XML_TAG_REGEX = Regex("<[^>]+>")
     private val NUMERIC_ENTITY_REGEX = Regex("&#(x[0-9a-fA-F]+|[0-9]+);")
 }

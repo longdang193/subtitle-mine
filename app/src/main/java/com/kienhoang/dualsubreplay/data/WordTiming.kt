@@ -8,13 +8,15 @@ package com.kienhoang.dualsubreplay.data
 /** v0.9.5's visual lead, applied only after the first word has started. */
 internal const val KARAOKE_HIGHLIGHT_LEAD_MS = 75L
 
+private val timingWhitespace = Regex("\\s+")
+
 /** The words a cue's highlight steps through: analyzed tokens for CJK text, else the space-separated words. */
 internal fun timingTokens(text: String): List<String> {
     if (LanguageAwareTokenizer.isCjk(text)) {
         val analyzed = LanguageAwareTokenizer.tokenize(text)
         if (analyzed.isNotEmpty()) return analyzed.map { it.text }
     }
-    return text.split(Regex("\\s+")).filter(String::isNotBlank)
+    return text.split(timingWhitespace).filter(String::isNotBlank)
 }
 
 /** Splits [text] into words and spreads them across the cue duration by length. */
@@ -27,7 +29,7 @@ internal fun estimateWordTimings(
     if (tokens.isEmpty() || endMs <= startMs) return emptyList()
     // Spoken length follows letters, not punctuation: "price." should not outlast "price".
     // The +1 keeps very short words ("a", "I") from collapsing to a flicker.
-    val weights = tokens.map { token -> token.count(Char::isLetterOrDigit).toLong() + 1 }
+    val weights = LongArray(tokens.size) { index -> tokens[index].count(Char::isLetterOrDigit).toLong() + 1 }
     val totalWeight = weights.sum().coerceAtLeast(1L)
     val duration = endMs - startMs
     var consumedWeight = 0L
