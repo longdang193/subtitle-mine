@@ -762,10 +762,36 @@
     if(r.supportRow&&r.text===r.supportRow.text)return r.supportRow;
     const words=mappedWords(r.primary,r.text);return {start:r.start,end:r.end,text:r.text,...(words?{words}:{})};
   }).filter(r=>r.text)}
+  // Export only the materialized playback track. Do not clean/deduplicate it
+  // again: overlapping cues, accepted edits and source timing are deliberate.
+  function serializeSrt(rows){
+    if(!Array.isArray(rows)||!rows.length)throw Error('empty_track');
+    const stamp=ms=>`${String(Math.floor(ms/3600000)).padStart(2,'0')}:${String(Math.floor(ms/60000)%60).padStart(2,'0')}:${String(Math.floor(ms/1000)%60).padStart(2,'0')},${String(ms%1000).padStart(3,'0')}`;
+    const cues=rows.map(({start,end,text})=>{
+      if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||typeof text!=='string'||!text.trim())throw Error('invalid_timing');
+      const a=Math.round(start*1000),b=Math.max(a+1,Math.round(end*1000));
+      if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw Error('invalid_timing');
+      // Blank lines are SRT record separators, and literal angle brackets
+      // must not become subtitle formatting markup on import.
+      const body=text.replace(/\r\n?/g,'\n').split('\n').filter(line=>line.trim()).join('\r\n').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      return {start,a,b,body};
+    }).sort((x,y)=>x.start-y.start);
+    return cues.map(({a,b,body},i)=>`${i+1}\r\n${stamp(a)} --> ${stamp(b)}\r\n${body}\r\n`).join('\r\n');
+  }
+  function srtFilename(title,id,language,partial=false){
+    const encoder=new TextEncoder(),safe=(value,limit)=>{
+      let text='',bytes=0;
+      for(const c of String(value||'').replace(/[<>:"/\\|?*\p{C}]/gu,' ').replace(/\s+/gu,' ').trim()){
+        bytes+=encoder.encode(c).length;if(bytes>limit)break;text+=c;
+      }
+      return text.replace(/[ .]+$/u,'');
+    };
+    return `${safe(title,140)||'Subtitle Mine'} - ${safe(id,32)||'video'} - ${safe(language,16)||'und'} - smart-merge${partial?'-partial-review':''}.srt`;
+  }
   async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')}
   function validNative(payload){
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,legacySequenceVersion,legacyAdjacentVersion,legacyEvidenceVersion,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,sequenceAlignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,legacySequenceVersion,legacyAdjacentVersion,legacyEvidenceVersion,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,sequenceAlignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,serializeSrt,srtFilename,digest,validNative};
 })();
