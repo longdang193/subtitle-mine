@@ -7,6 +7,7 @@ root=Path(__file__).resolve().parents[2]
 review_only='--review-only' in sys.argv
 native_only='--native-only' in sys.argv
 review_load_only='--review-load-only' in sys.argv
+source_priority_only='--source-priority-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -33,6 +34,14 @@ def long_review_fixture(asr):
     for i in range(94):
       a.append((t,t+1000,'Wir sehen uns am Nordtor.'));b.append((t,t+1000,'Wir sehen uns am Osttor.'));t+=4000
     return b if asr else a
+def source_priority_fixture(asr):
+    # User-supplied two conflicting captions only; all surrounding timing and
+    # dialogue are invented. The shorter manual-labeled source has 688 cues;
+    # currently displayed auto-generated reference has 1206.
+    a=[(1000,2000,'A fictional anchor.'),(5000,6000,'Another fictional anchor.'),(10000,11000,'A third fictional anchor.'),(12000,13500,'Ah, Nudeln, mein Lieblingsessen.'),(16000,17000,'A fourth fictional anchor.'),(20000,21000,'A fifth fictional anchor.')]
+    a.extend((25000+i*2000,26000+i*2000,f'Fictional continuation {i}.') for i in range(1200))
+    if asr:return a
+    b=a[:688];b[3]=(13600,14500,'Mein Lieblingsmesser.');return b
 def track(rows):return {'events':[{'tStartMs':s,'dDurationMs':e-s,'segs':[{'utf8':t}]} for s,e,t in rows]}
 with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(build_dir,ext)
@@ -72,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               if asr and native_hold:held_native.append((r,rows));return
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture7']:
               stream=params.get('stream',['A'])[0];rows=[(1000,2000,'Original '+stream+' caption.' if params.get('kind')!=['asr'] else 'Supporting '+stream+' caption.')]
               if params.get('hold')==['1']:held_merge.append((r,rows));return
@@ -93,6 +103,24 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.04}',arg=t)
         def paid():return worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').length")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
+        def source_priority_regressions():
+          page.goto('https://www.youtube.com/watch?v=fixture16');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.4);assert 'Lieblingsessen' in line.inner_text();before=paid();mode.press('End');active();assert paid()==before;seek(13.8);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
+          page.get_by_role('button',name='Change',exact=True).click();a=page.get_by_role('combobox',name='Primary track');b=page.get_by_role('combobox',name='Supporting track');assert a.locator('option:checked').inner_text()=='German (auto-generated)' and b.locator('option:checked').inner_text()=='German (Germany)'
+          for _ in range(60):
+            cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
+            if cached and any(len(e['result']['rows'])==1206 for e in cached['entries']):break
+            page.wait_for_timeout(100)
+          else:raise AssertionError('The 1206-cue reference was not preserved')
+          # Explicit reversed precedence still works, and reselecting it in the
+          # same tab reuses the distinct cache key without another provider call.
+          a.press('Home');a.press('ArrowDown');b.press('Home');b.press('ArrowDown');b.press('ArrowDown');active();assert paid()==before;seek(14.1);assert 'Lieblingsmesser' in line.inner_text()
+          mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before;assert 'Lieblingsmesser' in line.inner_text()
+          # Previously cached edge gap from an identical ordered source pair:
+          # project out only obsolete supporting ID when reusing; no paid call.
+          worker.evaluate("""async()=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.result.rows.length===1206);e.result.rows.push({id:1209,start:13.6,end:14.5,text:'Mein Lieblingsmesser.',words:null,review:null});e.result.rows.sort((a,b)=>a.start-b.start||a.id-b.id);await chrome.storage.local.set({[k]:bucket})}""")
+          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(14.1);assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before and 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text();mode.press('Home');assert 'Lieblingsessen' in line.inner_text();print('PASS verified original ASR 1206 cues preserved over 688 manual; adjacent wrong cue excluded, explicit override respected, distinct ordered cache reused and legacy bad gap filtered without model calls',flush=True)
+        if source_priority_only:
+          source_priority_regressions();assert not errors,errors;raise SystemExit(0)
         def review_load_regressions():
           page.goto('https://www.youtube.com/watch?v=fixture15');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture15&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(1.2)
           worker.evaluate("nativeDelay=25;nativeFailure='';nativeFailureAt=0");before=paid();mode.press('End');active();assert paid()==before+12;assert 'A fictional line 0.' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();assert page.get_by_role('combobox',name='Uncertain caption').count()==0

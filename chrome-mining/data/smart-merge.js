@@ -69,13 +69,31 @@
     const third=[samples[lo-2],samples[lo+1]].some(a=>a&&Math.abs(a.source-row.start)<=30&&Math.abs(a.d-offset)<=.18);
     return third?offset:null;
   }
+  // A supporting subtitle that touches the edge of a primary cue may be
+  // the same dialogue with a slightly different segmentation or time offset.
+  // Without audio evidence, do not add it. Require a clear interval on both
+  // sides, greater than the existing half-second local alignment tolerance.
+  function insidePrimaryGap(primary){
+    const latestEnd=[];let end=-Infinity;for(const r of primary){end=Math.max(end,r.end);latestEnd.push(end)}
+    return (start,finish)=>{
+      let lo=0,hi=primary.length;while(lo<hi){const mid=(lo+hi)>>1;if(primary[mid].start<start)lo=mid+1;else hi=mid}
+      return lo>0&&lo<primary.length&&start-latestEnd[lo-1]>=.75&&primary[lo].start-finish>=.75;
+    };
+  }
+  // Exact-key legacy results may contain a formerly admitted edge-gap cue.
+  // Primary IDs are [0, primary.length); only support-only higher IDs may be
+  // projected out locally. Preserve explicit edits, never repeat model calls.
+  function pruneCachedGaps(rows,primary){
+    const a=clean(primary);if(!rows.some(r=>r.id>=a.length&&!r.review?.resolved))return rows;
+    const clear=insidePrimaryGap(a);return rows.filter(r=>r.id<a.length||r.review?.resolved||clear(r.start,r.end));
+  }
   function plan(primary,support){
     const a=clean(primary),b=support?.length?clean(support):[],align=alignment(a,b),out=a.map((r,id)=>({id,primary:r,support:'',reason:'',start:r.start,end:r.end,text:r.text}));
     // Connect overlapping intervals only when matching coverage is plausible.
     // A wide supporting cue must not be copied to each narrower primary cue.
     // If the local overlap bound is exhausted, use the primary alone rather
     // than failing the entire video or performing unbounded comparison work.
-    let i=0,j=0;const groups=[],owner=new Map();
+    let i=0,j=0;const groups=[],owner=new Map(),clearGap=insidePrimaryGap(a);
     const adjusted=b.map((r,k)=>{const proven=localOffset(align,r),offset=proven??0;return {...r,sourceIndex:k,locallyAligned:proven!==null,start:r.start+offset,end:r.end+offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+offset}))}:{})}}).sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex);
     const sameText=new Map();for(const r of a){const key=norm(r.text);if(!sameText.has(key))sameText.set(key,[]);sameText.get(key).push(r.start)}
     function nearbyDuplicate(x){const times=sameText.get(norm(x.text))||[];let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<x.start-10)lo=mid+1;else hi=mid}return lo<times.length&&times[lo]<=x.end+10}
@@ -95,8 +113,7 @@
       }
         // Missing captions require several reliable matching timing anchors and
         // must fit wholly in a genuine gap. Use only a source cue's own time.
-        if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&(!a[i-1]||a[i-1].end<=x.start)&&(!a[i]||a[i].start>=x.end)&&
-          !(a[i-1]&&x.start-a[i-1].end<.75&&norm(a[i-1].text)===norm(x.text))&&!(a[i]&&a[i].start-x.end<.75&&norm(a[i].text)===norm(x.text)))
+        if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&clearGap(x.start,x.end))
           {const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
     }
     for(const group of groups){
@@ -199,5 +216,5 @@
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,apply,materialize,actionableReview,pruneReviews,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,apply,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
 })();

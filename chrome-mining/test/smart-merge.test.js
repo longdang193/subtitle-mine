@@ -188,3 +188,22 @@ test('split-equivalence preserves meaningful punctuation and case, skipping only
  assert.ok(M.apply(exact.rows,[{id:0,decision:'support',text:explicit[0].support}],explicit));
  assert.equal(exact.rows[0].review,undefined);assert.equal(exact.rows[0].text,'Café heute.');
 });
+
+test('current verified original has primary precedence even if marked auto-generated; ambiguity falls back to fresh manual',()=>{
+ require('../data/smart-merge-cache.js');require('../data/smart-merge-ui.js');const U=SubtitleMineSmartMergeUI;
+ const manual={key:'manual',sourceIdentity:'manual identity',auto:false},asr={key:'asr',sourceIdentity:'asr identity',auto:true},c={audioVerified:true,audioKey:'verified audio',tracks:[manual,asr]};
+ const original={audioProof:{audioKey:'verified audio',trackKey:'asr'},sourceKey:JSON.stringify(['asr identity','de']),rawText:'observed source'};
+ assert.equal(U.verifiedOriginalTrack(c,original),asr);assert.deepEqual(U.defaultTracks(c,original),{first:asr,second:manual});
+ for(const stale of [{...original,audioProof:{...original.audioProof,audioKey:'old audio'}},{...original,audioProof:{...original.audioProof,trackKey:'manual'}},{...original,sourceKey:'unknown'},{...original,rawText:null}]){assert.equal(U.verifiedOriginalTrack(c,stale),null);assert.deepEqual(U.defaultTracks(c,stale),{first:manual,second:asr})}
+ assert.equal(U.verifiedOriginalTrack({...c,associationBlocked:true},original),null);assert.equal(U.verifiedOriginalTrack({...c,audioVerified:false},original),null);assert.equal(U.verifiedOriginalTrack({...c,tracks:[manual,asr,{...asr,key:'other'}]},original),null);
+ const manualOriginal={...original,sourceKey:JSON.stringify(['manual identity']),audioProof:{audioKey:'verified audio',trackKey:'manual'}};assert.deepEqual(U.defaultTracks(c,manualOriginal),{first:manual,second:asr});
+});
+
+test('current correct dialogue survives an adjacent conflicting supporting variant even with strong local anchors',()=>{
+ const a=[row(1250,1251,'A matching sentence.'),row(1255,1256,'Another identical anchor.'),row(1260,1262,'Ah, Nudeln, mein Lieblingsessen.'),row(1266,1267,'A third matching sentence.'),row(1270,1271,'A fourth matching sentence.')];
+ const bad=row(1262.1,1263.1,'Mein Lieblingsmesser.'),good=row(1263,1264,'This is a distinct isolated missing line.');
+ const p=M.plan(a,[a[0],a[1],bad,a[3],a[4]]);assert.equal(p.align.confident,true);assert.deepEqual(M.materialize(p.rows),a);assert.equal(M.batches(p.rows).length,0);
+ const q=M.plan(a,[a[0],a[1],good,a[3],a[4]]);assert.equal(q.rows.filter(r=>r.reason==='gap').length,1);assert.equal(q.rows.find(r=>r.reason==='gap').text,good.text);
+ const legacy=[...p.rows,{id:a.length+2,start:bad.start,end:bad.end,text:bad.text,primary:bad},{id:a.length+3,start:good.start,end:good.end,text:good.text,primary:good}].sort((a,b)=>a.start-b.start);assert.deepEqual(M.pruneCachedGaps(legacy,a).map(r=>r.text),[a[0].text,a[1].text,a[2].text,good.text,a[3].text,a[4].text]);
+ legacy.find(r=>r.text===bad.text).review={resolved:true};assert.equal(M.pruneCachedGaps(legacy,a).length,legacy.length);
+});

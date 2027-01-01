@@ -8,6 +8,21 @@
   const phases=new Set(['catalog','primary','support','alignment','bridge','cache','AI review','display']);
   const fault=(code,stage)=>Object.assign(Error(Object.hasOwn(statuses,code)?code:'unexpected'),{stage});
   function errorMessage(error,phase){const code=Object.hasOwn(statuses,error?.message)?error.message:'unexpected',stage=phases.has(error?.stage)?error.stage:phases.has(phase)?phase:'catalog';return `${statuses[code]||'Smart Merge could not finish this step. Original captions retained.'} (${stage}: ${code})`}
+  // The current displayed track is the user's reference, irrespective of
+  // YouTube's manual/ASR labels. Only the exact existing receipt authorizes
+  // that default; the same check protects reuse of its observed bytes.
+  function verifiedOriginalTrack(c,original){
+    if(!c||!original||c.associationBlocked||c.audioVerified!==true||original.audioProof?.audioKey!==c.audioKey||typeof original.rawText!=='string')return null;
+    let identity='';try{const key=JSON.parse(original.sourceKey);if(Array.isArray(key)&&typeof key[0]==='string')identity=key[0]}catch{}
+    if(!identity)return null;
+    const matching=c.tracks.filter(t=>t.sourceIdentity===identity);
+    return matching.length===1&&matching[0].key===original.audioProof.trackKey?matching[0]:null;
+  }
+  function defaultTracks(c,original){
+    const {tracks}=c,first=verifiedOriginalTrack(c,original)||tracks.find(t=>!t.auto)||tracks[0];
+    const second=tracks.find(t=>t.key!==first?.key&&t.auto!==first?.auto)||tracks.find(t=>t.key!==first?.key);
+    return {first,second};
+  }
   function create({getState,install,restore,seek}){
     let mode,box,row,primary,support,title,glossary,reviewAll,contextInfo,note,change,reviewButton,retry,review,reviewText,reviewChoices,reviewEdit,reviewStatus,reviewActions;
     let session=null,nativeToken=null,generation=0,consent=null,firstAudioKey=null,catalog=null,active=null,choice='';
@@ -62,11 +77,11 @@
       for(const t of tracks){option(primary,t.key,t.label);option(support,t.key,t.label)}
       for(const [key,file] of uploads){option(primary,key,file.name);option(support,key,file.name)}
       option(support,'single','Single track — review all (AI)');
-      const first=tracks.find(t=>!t.auto)||tracks[0],second=tracks.find(t=>t.key!==first?.key&&t.auto)||tracks.find(t=>t.key!==first?.key);
+      const {first,second}=defaultTracks(c,consent);
       primary.value=initial?first?.key||'':Array.from(primary.options).some(o=>o.value===beforeA)?beforeA:first?.key||'';
       support.value=initial?second?.key||'':Array.from(support.options).some(o=>o.value===beforeB)?beforeB:'';
       if(initial)title.value=c.title||'';
-      contextInfo.textContent=(c.title?c.title+' · ':'')+(c.audioLanguage?'Detected audio: '+c.audioLanguage.toUpperCase():'Caption language: '+c.language.toUpperCase()+(c.audioVerified?' (single audio verified)':' (audio not verified)'));
+      contextInfo.textContent=(c.title?c.title+' · ':'')+(c.audioLanguage?'Detected audio: '+c.audioLanguage.toUpperCase():'Caption language: '+c.language.toUpperCase()+(c.audioVerified?' (single audio verified)':' (audio not verified)'));const current=verifiedOriginalTrack(c,consent);if(current)contextInfo.textContent+=' · Current Original: '+current.label;
     }
     function track(key){return uploads.get(key)||catalog?.tracks.find(t=>t.key===key)}
     function validation(){const a=track(primary.value),b=track(support.value),single=support.value==='single';
@@ -101,8 +116,7 @@
       // The player's already-received caption response may contain a proof-of-
       // origin token unavailable on the advertised URL. Reuse it only when the
       // hook's exact source identity uniquely matches the selected catalog item.
-      let observed='';try{const key=JSON.parse(consent.sourceKey);if(Array.isArray(key)&&typeof key[0]==='string')observed=key[0]}catch{}
-      if(consent.audioProof?.audioKey===catalog.audioKey&&consent.audioProof?.trackKey===t.key&&observed&&t.sourceIdentity===observed&&catalog.tracks.filter(x=>x.sourceIdentity===observed).length===1&&typeof consent.rawText==='string'){
+      if(verifiedOriginalTrack(catalog,consent)?.key===t.key){
         return {...t,rows:M.parseSite(consent.rawText,DualSub.parseCaptions),hash:await M.digest(consent.rawText)};
       }
       const d=await pageRequest('smart-merge-fetch',{key:t.key},27000);if(!valid(epoch))throw Error('cancelled');
@@ -147,10 +161,10 @@
       const cacheToken=cacheAtStart===cacheGeneration&&C.token(stored?.clearToken)?stored.clearToken:null;
       let cached=cacheAtStart===cacheGeneration?cache.get(key):null;
       if(cached&&Date.now()-cached.created>C.ttl){cache.delete(key);cached=null}
-      if(cached){cached.cacheToken=cacheToken;cached.label=label;remember(cached);endNative();activate(cached,true);if(cacheToken&&stored.status==='miss')persist(cached);return}
+      if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.cacheToken=cacheToken;cached.label=label;remember(cached);endNative();activate(cached,true);if(cacheToken&&stored.status==='miss')persist(cached);return}
       if(cacheToken&&allowed(stored)&&stored.entry?.key===key&&stored.entry.fingerprint===fingerprint&&stored.entry.result?.lang===catalog.language&&Number.isFinite(stored.entry.created)&&Date.now()-stored.entry.created<=C.ttl){
         cached=C.decode(stored.entry.result,{key,fingerprint,created:stored.entry.created,label,cacheToken,storageStatus:'saved locally'});
-        if(cached){remember(cached);endNative();activate(cached,true);return}
+        if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);remember(cached);endNative();activate(cached,true);return}
       }
       phase='alignment';
       // A retry can reuse successfully validated decisions in this tab, but
@@ -218,5 +232,5 @@
     }
     return {build,invalidate};
   }
-  globalThis.SubtitleMineSmartMergeUI={create,errorMessage};
+  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks};
 })();
