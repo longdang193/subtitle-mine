@@ -75,6 +75,7 @@
   const observedTracks=new Map();let observedContext='',observedPlayer=null,observedMedia=null,nativeCapture=null;
   function syncObserved(context){const k=context?context.videoId+'|'+context.audioKey:'';if(k!==observedContext||context?.player!==observedPlayer||(context?.media||null)!==observedMedia){observedTracks.clear();observedContext=k;observedPlayer=context?.player||null;observedMedia=context?.media||null}}
   const nativeSelection=player=>{try{return player.getOption?.('captions','track')||null}catch{return null}};
+  const snapshotSelection=player=>{const current=nativeSelection(player);if(!current)return null;try{return structuredClone(current)}catch{return {...current}}};
   const kind=x=>x==='manual'?'':x||'';
   function selectionMatches(selection,selector){
     if(!selection||!selector||selection.languageCode!==selector.languageCode||kind(selection.kind)!==kind(selector.kind))return false;
@@ -101,11 +102,11 @@
   function sameContext(c){const live=playerContext(c.language);return live&&live.videoId===c.videoId&&live.audioKey===c.audioKey&&live.player===c.player&&live.media===c.media}
   // Called at most once per empty advertised response; serialize temporary
   // native selection (no seeks/play/pause), then restore exact prior CC object.
-  async function acquireNative(context,t,signal){
+  async function acquireNative(context,t,signal,initialSelection){
     if(nativeCapture||!context.audioVerified||signal.aborted)throw Error('track_empty');
     const player=document.querySelector('#movie_player'),current=nativeSelection(player);
-    if(typeof player?.setOption!=='function'||!current?.languageCode||player.querySelector?.('.ytp-subtitles-button')?.getAttribute('aria-pressed')==='false')throw Error('track_empty');
-    let original;try{original=structuredClone(current)}catch{original={...current}};
+    if(typeof player?.setOption!=='function'||!current?.languageCode||!selectionMatches(current,initialSelection)||player.querySelector?.('.ytp-subtitles-button')?.getAttribute('aria-pressed')==='false')throw Error('track_empty');
+    const original=snapshotSelection(player);
     const restoreMatches=context.tracks.filter(x=>selectionMatches(original,x.selector));
     if(restoreMatches.length!==1)throw Error('track_empty');
     const restoreKey=restoreMatches[0].key,capture={videoId:context.videoId,audioKey:context.audioKey,language:context.language,player,media:context.media,key:t.key,restoreKey,stage:'reading',resolve:null,reject:null,restoreDone:null};
@@ -152,7 +153,7 @@
     if(d.videoId!==id())return;
     if(d.dualsub==='smart-merge-catalog'){
       const context=playerContext(d.fallback);syncObserved(context);if(!context){post('smart-merge-catalog-result',d,{status:'unavailable'});return}
-      if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey,player:context.player,media:context.media}}
+      if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey,player:context.player,media:context.media,nativeSelection:snapshotSelection(context.player)}}
       else if(session.audioKey!==context.audioKey||session.player!==context.player||session.media!==context.media){post('smart-merge-invalidated',d);stop();return}
       monitor();post('smart-merge-catalog-result',d,{status:'ok',audioKey:context.audioKey,audioLanguage:context.audioLanguage,audioVerified:context.audioVerified,language:context.language,title:context.title,associationBlocked:context.associationBlocked,tracks:context.tracks.map(({url,selector,...t})=>({...t,observed:!!cachedObserved(context,{...t,url})}))});return;
     }
@@ -165,7 +166,7 @@
       const directTimeout=setTimeout(()=>{timedOut=true;c.abort()},12000);let text;try{text=await pageFetch(t.url,{credentials:'include',redirect:'error',signal:c.signal}).then(boundedText)}finally{clearTimeout(directTimeout)}
       // Do not bypass access errors. A successful response with no body is the
       // observed YouTube problem: let its native selected track acquire itself.
-      if(!text.trim()||text.length<4096&&(()=>{try{const data=JSON.parse(text);return Array.isArray(data?.events)&&!data.events.length}catch{return false}})()){if(context.audioVerified)post('smart-merge-native-progress',d,{key:t.key});return await acquireNative(context,t,c.signal)}
+      if(!text.trim()||text.length<4096&&(()=>{try{const data=JSON.parse(text);return Array.isArray(data?.events)&&!data.events.length}catch{return false}})()){if(context.audioVerified)post('smart-merge-native-progress',d,{key:t.key});return await acquireNative(context,t,c.signal,session?.nativeSelection)}
       return text;
     })().then(text=>{
       if(session?.session===d.session&&!c.signal.aborted&&id()===d.videoId&&sameContext({...context}))post('smart-merge-fetch-result',d,{status:'ok',key:t.key,text});

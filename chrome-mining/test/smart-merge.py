@@ -53,9 +53,11 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             if params.get('v') in (['fixture2'],['fixture5'],['fixture6'],['fixture8']):rows=[(1000+i*500,1450+i*500,'Wir kommen am '+('Osttor.' if params.get('kind')==['asr'] else 'Nordtor.')) for i in range(24)]
             # Exact live failure shape: advertised URL + fmt is HTTP 200
             # empty; player itself adds native context and yields real JSON3.
-            if params.get('v') in (['fixture9'],['fixture10'],['fixture11'],['fixture12'],['fixture13']):
+            if params.get('v') in (['fixture9'],['fixture10'],['fixture11'],['fixture12'],['fixture13'],['fixture14']):
               asr=params.get('kind')==['asr'];rows=[(1000,2000,'Wir bleiben '+('am' if asr else 'im')+' Tal.')]
-              if 'pot' not in params:r.fulfill(status=200,content_type='application/json',body='');return
+              if 'pot' not in params:
+                if params.get('v')==['fixture14'] and asr and native_hold:held_native.append((r,[]));return
+                r.fulfill(status=200,content_type='application/json',body='');return
               if asr and native_fail:r.fulfill(status=200,content_type='application/json',body='');return
               if asr and native_hold:held_native.append((r,rows));return
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
@@ -115,6 +117,14 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             if held_native:break
             page.wait_for_timeout(40)
           assert held_native;page.evaluate("p.setOption('captions','track',{languageCode:'de-DE',kind:'',vss_id:'.de-DE',id:'user-chosen'})");page.wait_for_timeout(200);native_hold=False;r,rows=held_native.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('support: track_empty')||document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=12000);assert paid()==before;assert page.evaluate("p.getOption('captions','track').id")=='user-chosen'
+          # User changes CC during advertised read, before fallback begins;
+          # do not overwrite that new selection. Simulate current-track UI
+          # switch without a network response yet, then release the empty read.
+          prepare('fixture14');before=paid();native_hold=True;mode.press('End')
+          for _ in range(100):
+            if held_native:break
+            page.wait_for_timeout(40)
+          assert held_native;page.evaluate("captionChoice={languageCode:'de',kind:'asr',vss_id:'a.de',id:'user-already-changed'}");native_hold=False;r,rows=held_native.pop();r.fulfill(status=200,content_type='application/json',body='');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('support: track_empty')");assert paid()==before;assert page.evaluate('nativeSelections')==[];assert page.evaluate("p.getOption('captions','track').id")=='user-already-changed'
           print('PASS native 200-empty fallback -> authenticated player acquisition, exact restoration, no paid on empty/changed audio',flush=True)
         if native_only:
           native_regressions();assert not errors,errors;raise SystemExit(0)
