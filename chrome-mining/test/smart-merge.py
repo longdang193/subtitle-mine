@@ -11,6 +11,7 @@ source_priority_only='--source-priority-only' in sys.argv
 catalog_only='--catalog-only' in sys.argv
 evidence_only='--evidence-only' in sys.argv
 v4_only='--v4-only' in sys.argv
+sequence_only='--sequence-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -28,6 +29,13 @@ p.seekTo=(seconds,exact)=>{actions.push(['seek',seconds,exact]);v.currentTime=se
 </script>'''
 base_rows=[(1000,2000,'Wir lernen heute.'),(5000,6000,'Ein zweiter Satz.'),(10000,11000,'Ein dritter Satz.'),(12000,13500,'Wir haben viel gelerent.'),(14000,15500,'Wir kommen am Nordtor.'),(16000,17500,'Frau Winterfeld ist hier.')]
 alt_rows=[(1150,2150,'Wir lernen heute.'),(5150,6150,'Ein zweiter Satz.'),(7150,8150,'Bring die Karte mit.'),(10150,11150,'Ein dritter Satz.'),(12150,13650,'Wir haben viel gelernt.'),(14150,15650,'Wir kommen am Osttor.'),(16150,17650,'Frau Winterfels ist hier.')]
+def lifecycle_fixture(asr):
+    # Twenty-four distinct spoken lines, each with a small disagreement.
+    # Repeating the same utterance in a dense window is intentionally
+    # ambiguous under sequence ownership; this fixture tests cancellation,
+    # not ambiguous alignment, so the review plan must contain three batches.
+    phrases=['Der alte Bahnhof wartet','Morgen beginnt das Theater','Unter der Treppe liegt der Schlüssel','Regen bedeckt die Wiesen','Eine Katze beobachtet die Enten','Hinterm Garten wächst eine Birke','Die Kinder packen ihre Bücher','Im Laden klingelt die Kasse','Heute erzählt Oma eine Geschichte','Der Koch schneidet frisches Gemüse','Die Nachbarin pflanzt gelbe Blumen','Das blaue Auto parkt am Fluss','Eine Gruppe wandert durch den Wald','Die Lehrerin erklärt neue Wörter','Am Freitag startet das Konzert','Der Schnee schmilzt auf den Dächern','Der Bäcker verkauft frisches Brot','Auf dem Balkon sitzt ein Vogel','Der Arzt untersucht den Patienten','Das Fenster steht weit offen','Der Kellner bringt die Speisekarte','Im Sommer fahren wir ans Meer','Der Musiker stimmt seine Gitarre','Der Hund bellt vor der Haustür']
+    return [(1000+i*500,1450+i*500,text+' '+('draußen.' if asr else 'drinnen.')) for i,text in enumerate(phrases)]
 def long_review_fixture(asr):
     a,b=[],[];t=1000
     for i in range(629):
@@ -51,6 +59,16 @@ def evidence_fixture(asr,negative=False):
       p[1]=(5000,6000,'Ich glaube, wir wollen kleben.');p[2]=(8000,9000,'Wir wollen leben.');p[3]=(11000,12000,'Wie gesagt, wir wollen kleben.')
     if asr:p[2]=(8000,9000,'Wir wollen kleben.' if negative else 'Wir treffen Herrn Rob Hall am Seil.')
     return p
+def sequence_fixture(asr):
+    # Only the two reported conflicting phrases are shared; timing and the
+    # surrounding dialogue are fictional. Support is split with local drift.
+    a=[(1000,2000,'Wir sind schon zu Hause.'),(5000,6000,'Das Abendessen ist fertig.'),(8000,9200,'Mein Lieblingsmesser.'),(11000,12000,'Das sieht sehr lecker aus.'),(15000,16000,'Wir räumen den Tisch ab.'),(18000,19000,'Wir haben fünf Teller.')]
+    if not asr:return a
+    return [(1250,2240,a[0][2]),(4680,5780,a[1][2]),(7280,7930,'Ah, Nudeln,'),(7980,8990,'mein Lieblingsessen.'),(11360,12120,a[3][2]),(14900,16180,a[4][2]),(17810,18990,'Wir haben sechs Teller.')]
+def trailing_duplicate_fixture(asr):
+    p=[(1000,2000,'Das ist der Anfang.'),(5000,6000,'Das Wetter ist schön.'),(8000,9200,'Wir gehen heute Abend gemeinsam'),(11000,11500,'weiter'),(12000,12900,'spazieren.'),(15000,16000,'Das ist das Ende.')]
+    if asr:p[2]=(8000,9200,'Wir gehen heute Abend gemeinsam weiter spazieren.')
+    return p
 def track(rows):return {'events':[{'tStartMs':s,'dDurationMs':e-s,'segs':[{'utf8':t}]} for s,e,t in rows]}
 with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(build_dir,ext)
@@ -62,11 +80,11 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     # Independent old-policy key fixture, derived from the exact inputs used by
     # the live content script. Only test-local hashes reach the fake page.
     # This is deliberately separate from production legacy-lookup logic so the
-    # regression fails if v5 never probes the genuine v4 receipt at all.
+    # regression fails if a new policy skips genuine preceding receipts.
     ui=ext/'data'/'smart-merge-ui.js';ui_text=ui.read_text(encoding='utf-8-sig')
     stamp='key=await M.digest(JSON.stringify([M.version,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]));'
     assert ui_text.count(stamp)==1
-    ui.write_text(ui_text.replace(stamp,stamp+"""if(consent.id.startsWith('fixtureV4')){const fixtureParts=['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,verifiedPair,fingerprint],fixtureMismatches=await Promise.all(fixtureParts.slice(1).map(async(value,index)=>{const copy=[...fixtureParts];copy[index+1]=typeof value==='boolean'?!value:String(value)+'-fixture-other';return M.digest(JSON.stringify(copy))}));window.postMessage({fixtureCacheKeys:{current:key,pair:verifiedPair,v4:await M.digest(JSON.stringify(fixtureParts)),otherPair:await M.digest(JSON.stringify(['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,!verifiedPair,fingerprint])),v2:await M.digest(JSON.stringify(['smart-merge-v2',...sourceFields,legacyContext,reviewEverything,fingerprint])),mismatches:fixtureMismatches}},location.origin); }"""),encoding='utf-8')
+    ui.write_text(ui_text.replace(stamp,stamp+"""if(consent.id.startsWith('fixtureV4')){const fixtureParts=['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,verifiedPair,fingerprint],fixtureMismatches=await Promise.all(fixtureParts.slice(1).map(async(value,index)=>{const copy=[...fixtureParts];copy[index+1]=typeof value==='boolean'?!value:String(value)+'-fixture-other';return M.digest(JSON.stringify(copy))}));window.postMessage({fixtureCacheKeys:{current:key,pair:verifiedPair,v5:await M.digest(JSON.stringify(['smart-merge-v5-adjacent',...sourceFields,context,reviewEverything,verifiedPair,fingerprint])),v4:await M.digest(JSON.stringify(fixtureParts)),otherPair:await M.digest(JSON.stringify(['smart-merge-v4-evidence',...sourceFields,context,reviewEverything,!verifiedPair,fingerprint])),v2:await M.digest(JSON.stringify(['smart-merge-v2',...sourceFields,legacyContext,reviewEverything,fingerprint])),mismatches:fixtureMismatches}},location.origin); }"""),encoding='utf-8')
     subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];held_catalog=[];hold_catalog=False;version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
     with sync_playwright() as pw:
       ctx=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1280,'height':900})
@@ -86,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               held_routes.append(r);return
             rows=list(alt_rows if params.get('kind')==['asr'] else base_rows)
             if version and params.get('kind')==['asr']:rows[-1]=(16150,17650,'Frau Winterfels steht hier.')
-            if params.get('v') in (['fixture2'],['fixture5'],['fixture6'],['fixture8']):rows=[(1000+i*500,1450+i*500,'Wir kommen am '+('Osttor.' if params.get('kind')==['asr'] else 'Nordtor.')) for i in range(24)]
+            if params.get('v') in (['fixture2'],['fixture5'],['fixture6'],['fixture8']):rows=lifecycle_fixture(params.get('kind')==['asr'])
             # Exact live failure shape: advertised URL + fmt is HTTP 200
             # empty; player itself adds native context and yields real JSON3.
             if params.get('v') in (['fixture9'],['fixture10'],['fixture11'],['fixture12'],['fixture13'],['fixture14']):
@@ -99,6 +117,8 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixtureSequence']:rows=sequence_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixtureTrailingDuplicate']:rows=trailing_duplicate_fixture(params.get('kind')==['asr'])
             if params.get('v') in (['fixtureEvidence'],['fixtureEvidenceNegative'],['fixtureEvidenceProof'],['fixtureEvidenceRevision'],['fixtureEvidenceToken'],['fixtureEvidenceDense']):
               rows=evidence_fixture(params.get('kind')==['asr'],params.get('v')==['fixtureEvidenceNegative'])
               if params.get('v')==['fixtureEvidenceRevision'] and params.get('revision')==['B'] and params.get('kind')==['asr']:rows[2]=(8000,9000,'Wir treffen Herrn Rob Hol am Seil.')
@@ -130,6 +150,21 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
           page.evaluate('t=>{const v=document.querySelector("video");v.pause();v.currentTime=t}',t);page.wait_for_function('t=>{const v=document.querySelector("video");return !v.seeking&&Math.abs(v.currentTime-t)<.04}',arg=t)
         def paid():return worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').length")
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
+        def sequence_regressions():
+          page.goto('https://www.youtube.com/watch?v=fixtureSequence');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureSequence&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.5);assert 'Mein Lieblingsmesser.' in line.inner_text();count=paid();mode.press('End');active();assert paid()>count
+          requests_made=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').flatMap(x=>x.items)")
+          assert any(x['primary']=='Mein Lieblingsmesser.' and x['support']=='Ah, Nudeln, mein Lieblingsessen.' for x in requests_made),requests_made
+          assert 'Ah, Nudeln, mein Lieblingsessen.' in line.inner_text(),line.inner_text();seek(18.5);assert 'fünf Teller' in line.inner_text() and 'sechs Teller' not in line.inner_text(),line.inner_text()
+          count=paid();mode.press('Home');seek(8.5);assert 'Mein Lieblingsmesser.' in line.inner_text();mode.press('End');active(True);assert paid()==count and 'Ah, Nudeln, mein Lieblingsessen.' in line.inner_text()
+          print('PASS staggered sequence split, exact AI support shown at original position, protected numbers retained, exact cache reuse without provider call',flush=True)
+          # A fragmented ending already exists in later primary cues. Even a
+          # mock AI support choice must not introduce a second copy of it.
+          page.goto('https://www.youtube.com/watch?v=fixtureTrailingDuplicate');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureTrailingDuplicate&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.5);assert 'Wir gehen heute Abend gemeinsam' in line.inner_text();count=paid();mode.press('End');active();assert paid()>=count
+          assert 'Wir gehen heute Abend gemeinsam' in line.inner_text() and 'weiter spazieren' not in line.inner_text(),line.inner_text();seek(11.25);assert 'weiter' in line.inner_text(),line.inner_text();seek(12.3);assert 'spazieren.' in line.inner_text(),line.inner_text()
+          count=paid();mode.press('Home');seek(8.5);mode.press('End');active(True);assert paid()==count and 'weiter spazieren' not in line.inner_text();print('PASS multi-cue trailing duplicate veto through Chromium and durable cache',flush=True)
+
+        if sequence_only:
+          sequence_regressions();assert not errors,errors;raise SystemExit(0)
         def legacy_v4_regressions():
           for verified in (True,False):
             vid='fixtureV4Verified' if verified else 'fixtureV4Unverified'
@@ -153,19 +188,19 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               worker.evaluate("""async entries=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k];bucket.entries=entries;await chrome.storage.local.set({[k]:bucket})}""",entries)
             def edited(key,text):
               e=json.loads(json.dumps(entry));e['key']=key;q=e['result']['rows'][0];q['review']={'primary':{'text':q['text'],'words':q['words']},'support':'','proposal':'','reason':'Previous deliberate comparison','resolved':True};q['text']=text;q['words']=None;return e
-            v4=edited(keys['v4'],'Mein gespeicherter Satz.');v2=edited(keys['v2'],'Ein alter Vergleich.');v5=edited(keys['current'],'Mein neuer Vergleich.')
+            v4=edited(keys['v4'],'Mein gespeicherter Satz.');v2=edited(keys['v2'],'Ein alter Vergleich.');v5=edited(keys['v5'],'Mein neuer Vergleich.');v6=edited(keys['current'],'Mein aktueller Vergleich.')
             # This exact v4 entry is the user's reported upgrade regression:
             # matching receipt, source order/hash, context and verified flag,
             # with a deliberate locally saved correction. No v2/v5 fallback.
             seed([v4]);load();before=paid();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and 'Mein gespeicherter Satz.' in line.inner_text(),f'v4 cache ignored: paid {before}->{paid()}, text {line.inner_text()}, verified={verified}'
-            assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v4']]
+            assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4']]
             # Preserve the old key and exact edited cue/word anchors; no rewrite
             # under v5 or provider request, including Original -> Merge again.
             reread=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1.entries)")
             assert len(reread)==1 and reread[0]['key']==keys['v4'] and reread[0]['result']==v4['result']
             mode.press('Home');assert 'Mein gespeicherter Satz.' not in line.inner_text();choose();assert paid()==before and 'Mein gespeicherter Satz.' in line.inner_text()
-            # Exact v5 has precedence; v4 before v2 when both are valid.
-            for entries,text,legacy,lookups in [([v4,v2,v5],'Mein neuer Vergleich.',False,[keys['current']]),([v2,v4],'Mein gespeicherter Satz.',True,[keys['current'],keys['v4']])]:
+            # Exact current, v5, v4, then v2 in descending policy order.
+            for entries,text,legacy,lookups in [([v4,v2,v5,v6],'Mein aktueller Vergleich.',False,[keys['current']]),([v4,v2,v5],'Mein neuer Vergleich.',True,[keys['current'],keys['v5']]),([v5],'Mein neuer Vergleich.',True,[keys['current'],keys['v5']]),([v2,v4],'Mein gespeicherter Satz.',True,[keys['current'],keys['v5'],keys['v4']])]:
               seed(entries);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and text in line.inner_text();assert ('earlier conservative result' in status.inner_text()) is legacy;assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==lookups
             # Invalid v4 cannot hide a valid v2. Storage sanitizes bad rows and
             # age; the receipt must match independently of the exact key.
@@ -173,17 +208,17 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             malformed=json.loads(json.dumps(v4));malformed['result']['rows'][0]['end']=-1
             expired=json.loads(json.dumps(v4));expired['created']=expired['used']=1
             for bad in (invalid,malformed,expired):
-              seed([bad,v2]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and 'Ein alter Vergleich.' in line.inner_text();assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v4'],keys['v2']]
+              seed([bad,v2]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before and 'Ein alter Vergleich.' in line.inner_text();assert 'earlier conservative result' in status.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4'],keys['v2']]
             # The opposite verifiedPair bit has identical remaining key fields
             # but is not the same receipt. Never scan for a nearby old entry.
-            seed([edited(keys['otherPair'],'Falscher Beleg.')]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v4'],keys['v2']]
+            seed([edited(keys['otherPair'],'Falscher Beleg.')]);load();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4'],keys['v2']]
             # Every field (video/audio/language, exact track keys and content
             # hashes, context, review flag, proof and model) is isolated. Seed
             # only nonmatching entries, within the six-entry storage cap.
             if verified:
               for i in range(0,len(keys['mismatches']),5):
                 seed([edited(key,'Falscher Beleg.') for key in keys['mismatches'][i:i+5]])
-                load();before=paid();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v4'],keys['v2']]
+                load();before=paid();readAt=worker.evaluate('cacheReads.length');choose();assert paid()==before+1 and 'Falscher Beleg.' not in line.inner_text();assert worker.evaluate('cacheReads.slice('+str(readAt)+')')==[keys['current'],keys['v5'],keys['v4'],keys['v2']]
               # Hold a real service-worker cache hit, then clear in this tab
               # before delivering the old receipt. Never display/repersist it.
               seed([v4]);load();before=paid();worker.evaluate('key=>{fixtureHoldCacheKey=key;fixtureHeldCacheReply=null}',keys['v4']);mode.press('End')
@@ -196,12 +231,12 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Smart Merge active')||document.querySelector('.sm-merge-note').classList.contains('sm-error')||document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=15000)
               assert 'Mein gespeicherter Satz.' not in line.inner_text();assert paid()<=before+1
               cleared=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1.entries)");assert not cleared
-          print('PASS exact v4 and v2 cache precedence, verified true/false, manually saved corrections and source timings retained, invalid old entries fall through, every mismatched receipt rejected and delayed cache clear does not revive old edits',flush=True)
+          print('PASS exact v5, v4 and v2 cache precedence, verified true/false, manually saved corrections and source timings retained, invalid old entries fall through, every mismatched receipt rejected and delayed cache clear does not revive old edits',flush=True)
         if v4_only:
           legacy_v4_regressions();assert not errors,errors;raise SystemExit(0)
         def evidence_regressions():
           page.goto('https://www.youtube.com/watch?v=fixtureEvidence');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureEvidence&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(8.4);assert 'Rob Hol ' in line.inner_text();before=paid();readAt=worker.evaluate('cacheReads.length');mode.press('End');active();assert paid()==before+1 and 'Rob Hall ' in line.inner_text();assert not page.get_by_role('button',name='Compare current caption').is_visible();payload=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1)");assert 'Agreed nearby item' in payload['context'] and 'Rob Hall' in payload['context'] and len(payload['context'])<=1000;assert sum(len(i['primary'])+len(i['support']) for i in payload['items'])+len(payload['context'])<=6000
-          keys=worker.evaluate('cacheReads.slice('+str(readAt)+')');assert len(keys)==3 and len(set(keys))==3
+          keys=worker.evaluate('cacheReads.slice('+str(readAt)+')');assert len(keys)==4 and len(set(keys))==4
           for _ in range(60):
             cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
             if cached and any(e['key']==keys[0] for e in cached['entries']):break
@@ -258,16 +293,19 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         if evidence_only:
           evidence_regressions();assert not errors,errors;raise SystemExit(0)
         def source_priority_regressions():
-          page.goto('https://www.youtube.com/watch?v=fixture16');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.4);assert 'Lieblingsessen' in line.inner_text();before=paid();mode.press('End');active();assert paid()==before;seek(13.8);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
+          page.goto('https://www.youtube.com/watch?v=fixture16');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.4);assert 'Lieblingsessen' in line.inner_text();before=paid();mode.press('End');active();assert paid()==before+1;seek(13.8);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
           page.get_by_role('button',name='Change',exact=True).click();a=page.get_by_role('combobox',name='Primary track');b=page.get_by_role('combobox',name='Supporting track');assert a.locator('option:checked').inner_text()=='German (auto-generated)' and b.locator('option:checked').inner_text()=='German (Germany)'
           for _ in range(60):
             cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
             if cached and any(len(e['result']['rows'])==1206 for e in cached['entries']):break
             page.wait_for_timeout(100)
           else:raise AssertionError('The 1206-cue reference was not preserved')
+          # Sequence ownership exposes the candidate in either source order,
+          # but the shorter exact alternative is not automatically substituted
+          # over the complete reference despite a mock support decision.
           # With reversed precedence the strictly bracketed expansion is sent
           # once to the mock native reviewer and keeps exact supporting timing.
-          a.press('Home');a.press('ArrowDown');b.press('Home');b.press('ArrowDown');b.press('ArrowDown');active();assert paid()==before+1;seek(12.4);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
+          a.press('Home');a.press('ArrowDown');b.press('Home');b.press('ArrowDown');b.press('ArrowDown');active();assert paid()==before+2;seek(12.4);assert 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text()
           request=worker.evaluate("nativeCalls.filter(x=>x.type==='smart_merge').at(-1)");assert request['items']==[{'id':3,'primary':'Mein Lieblingsmesser.','support':'Ah, Nudeln, mein Lieblingsessen.'}];assert 'Agreed nearby item 3' in request['context']
           for _ in range(60):
             cached=worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1)")
@@ -275,11 +313,11 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
             page.wait_for_timeout(100)
           else:raise AssertionError('The corrected pair was not cached')
           corrected=next(e['result']['rows'][3] for e in cached['entries'] if len(e['result']['rows'])==688);assert corrected['start']==12 and corrected['end']==13.5 and corrected['text']=='Ah, Nudeln, mein Lieblingsessen.'
-          mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+1;assert 'Lieblingsessen' in line.inner_text()
+          mode.press('Home');assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+2;assert 'Lieblingsessen' in line.inner_text()
           # Previously cached edge gap from an identical ordered source pair:
           # project out only obsolete supporting ID when reusing; no paid call.
           worker.evaluate("""async()=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.result.rows.length===1206);e.result.rows.push({id:1209,start:13.6,end:14.5,text:'Mein Lieblingsmesser.',words:null,review:null});e.result.rows.sort((a,b)=>a.start-b.start||a.id-b.id);await chrome.storage.local.set({[k]:bucket})}""")
-          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(14.1);assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+1 and 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text();mode.press('Home');assert 'Lieblingsessen' in line.inner_text();print('PASS verified original ASR 1206 cues preserved over 688 manual; reversed primary corrected by one exact mock support choice with observed support timing, ordered cache reused and legacy bad gap filtered without model calls',flush=True)
+          page.reload();page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixture16&lang=de&kind=asr&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");assert mode.input_value()=='original';seek(14.1);assert 'Lieblingsessen' in line.inner_text();mode.press('End');active(True);assert paid()==before+2 and 'Lieblingsessen' in line.inner_text() and 'Lieblingsmesser' not in line.inner_text();mode.press('Home');assert 'Lieblingsessen' in line.inner_text();print('PASS verified original ASR 1206 cues preserved over 688 manual; both source roles reviewed; reversed primary corrected by exact mock support choice with observed support timing, ordered cache reused and legacy bad gap filtered without model calls',flush=True)
         if source_priority_only:
           source_priority_regressions();assert not errors,errors;raise SystemExit(0)
         def review_load_regressions():
@@ -513,6 +551,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         source_priority_regressions()
         catalog_revision_regressions()
         evidence_regressions()
+        sequence_regressions()
         legacy_v4_regressions()
         revision_evidence_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests

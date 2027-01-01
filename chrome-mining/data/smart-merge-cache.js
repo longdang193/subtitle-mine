@@ -26,10 +26,21 @@
       }
       rows.push({id:r.id,start:rendered.start,end:rendered.end,text:rendered.text,words:timed,review});
     }
-    const result={lang:saved.lang,lowConfidence:!!saved.lowConfidence,rows};return validResult(result)?result:null;
+    const result={lang:saved.lang,lowConfidence:!!saved.lowConfidence,rows,...(saved.alignmentCoverage!=null?{alignmentCoverage:{...saved.alignmentCoverage}}:{})};return validResult(result)?result:null;
+  }
+  // Add only optional bounded scalar diagnostics; the old three-field cache
+  // schema remains valid and has unknown (not zero) alignment coverage.
+  function validAlignmentCoverage(value,ids){
+    if(!plain(value,['primaryCues','skippedBlocks','skippedPrimary','ambiguousPrimary'])||!Object.values(value).every(Number.isSafeInteger))return false;
+    const {primaryCues,skippedBlocks,skippedPrimary,ambiguousPrimary}=value;
+    if(primaryCues<1||primaryCues>20000||primaryCues>ids.size||skippedBlocks<0||skippedPrimary<0||ambiguousPrimary<0||skippedBlocks>skippedPrimary||(!skippedBlocks)!==(!skippedPrimary)||skippedPrimary+ambiguousPrimary>primaryCues)return false;
+    // Primary IDs occupy the complete prefix before support-only gap IDs.
+    for(let i=0;i<primaryCues;i++)if(!ids.has(i))return false;
+    return true;
   }
   function validResult(result){
-    if(!plain(result,['lang','lowConfidence','rows'])||!M.supported.has(result.lang)||typeof result.lowConfidence!=='boolean'||!Array.isArray(result.rows)||!result.rows.length||result.rows.length>maxRows)return false;
+    const fields=['lang','lowConfidence','rows'];
+    if(!(plain(result,fields)||plain(result,[...fields,'alignmentCoverage']))||!M.supported.has(result.lang)||typeof result.lowConfidence!=='boolean'||!Array.isArray(result.rows)||!result.rows.length||result.rows.length>maxRows)return false;
     let last=-Infinity,extentEnd=-Infinity,expansionEnd=-Infinity,chars=0;const ids=new Set();
     for(const r of result.rows){
       if(!plain(r,['id','start','end','text','words','review'])||!Number.isInteger(r.id)||r.id<0||r.id>=40000||ids.has(r.id)||!time(r.start)||!time(r.end)||r.start<last||r.end<=r.start||!text(r.text)||words(r.words)===undefined)return false;
@@ -55,7 +66,7 @@
       if(cueStart<expansionEnd||isExpansion&&cueStart<extentEnd)return false;
       extentEnd=Math.max(extentEnd,cueEnd);if(isExpansion)expansionEnd=Math.max(expansionEnd,cueEnd);
       if(chars>2*1024*1024)return false;
-    }return true;
+    }return !Object.hasOwn(result,'alignmentCoverage')||validAlignmentCoverage(result.alignmentCoverage,ids);
   }
   function decode(result,meta){
     if(!validResult(result))return null;
@@ -70,13 +81,22 @@
       return {id:r.id,start:r.start,end:r.end,text:r.text,primary,support:v.support,reason:supportRow?'source-expansion':'',...(supportRow?{supportRow}:{}),review:{proposal:v.proposal,reason:v.reason,resolved:v.resolved}};
     });
     M.pruneReviews(rows);
-    const saved={...meta,rows,lang:result.lang,limited:false,lowConfidence:result.lowConfidence};saved.characters=rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0),0);saved.notCached=false;return saved;
+    const saved={...meta,rows,lang:result.lang,limited:false,lowConfidence:result.lowConfidence,alignmentCoverage:result.alignmentCoverage?{...result.alignmentCoverage}:undefined};saved.characters=rows.reduce((n,r)=>n+(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0),0);saved.notCached=false;return saved;
   }
   function validEntry(e,now){return plain(e,['key','fingerprint','created','used','result'])&&key(e.key)&&fingerprint(e.fingerprint)&&Number.isFinite(e.created)&&Number.isFinite(e.used)&&e.created>=0&&e.created<=now+60000&&e.used>=e.created&&e.used<=now+60000&&now-e.created<=ttl&&validResult(e.result)}
+  function sanitizeEntry(e,now){
+    if(validEntry(e,now))return e;
+    // Coverage is presentation metadata only. If it is damaged, retain an
+    // otherwise valid old-schema rendered/review result without inventing
+    // coverage or spending again. All other invalid/extra fields fail closed.
+    if(!plain(e?.result,['lang','lowConfidence','rows','alignmentCoverage']))return null;
+    const {alignmentCoverage,...result}=e.result,repaired={...e,result};
+    return validEntry(repaired,now)?repaired:null;
+  }
   function empty(clearToken='0'){return {version,clearToken,entries:[]}}
   function sanitize(value,now){
     if(!plain(value,['version','clearToken','entries'])||value.version!==version||!token(value.clearToken)||!Array.isArray(value.entries))return empty();
-    const entries=[],seen=new Set();for(const e of value.entries.slice(0,maxEntries*2))if(validEntry(e,now)&&!seen.has(e.key)){entries.push(e);seen.add(e.key)}
+    const entries=[],seen=new Set();for(const candidate of value.entries.slice(0,maxEntries*2)){const e=sanitizeEntry(candidate,now);if(e&&!seen.has(e.key)){entries.push(e);seen.add(e.key)}}
     entries.sort((a,b)=>b.used-a.used);entries.length=Math.min(entries.length,maxEntries);const result={version,clearToken:value.clearToken,entries};while(entries.length&&bytes(result)>maxBytes)entries.pop();return result;
   }
   function create(storage,now=()=>Date.now(),makeToken=()=>crypto.randomUUID()){

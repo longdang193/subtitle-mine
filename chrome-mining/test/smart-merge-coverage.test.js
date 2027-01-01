@@ -34,3 +34,12 @@ test('retry identity matches only the exact retained source, configuration, revi
  assert.equal(U.matchesCheckpoint(null,7,checkpoint.key,'A',token),false);
  assert.equal(U.matchesCheckpoint({...checkpoint,resumeToken:Symbol('new')},7,checkpoint.key,'A',token),false);
 });
+
+test('collapse only routine complete status while closed; errors, progress and partial review remain visible',()=>{
+ assert.equal(U.collapseStatus({limited:false},false,false),true);
+ assert.equal(U.collapseStatus({limited:false,cachedReuse:true},false,false),true);
+ assert.equal(U.collapseStatus({limited:false},true,false),false);
+ assert.equal(U.collapseStatus({limited:false},false,true),false);
+ assert.equal(U.collapseStatus({limited:true},false,false),false);
+ assert.equal(U.collapseStatus(null,false,false),false);
+});
