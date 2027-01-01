@@ -38,3 +38,15 @@ test('historic unknown status never fabricates zero, current-key verified unknow
  const unverified={...current,verifiedPair:false};assert.equal(U.collapseStatus(unverified,false,false),true);
  assert.equal(U.collapseStatus({...base,lowConfidence:true},false,false),false);
 });
+
+
+test('completed warnings can be dismissed without hiding errors, progress or pending review',()=>{
+ const warning={limited:false,alignmentCoverage:{primaryCues:1206,skippedBlocks:0,skippedPrimary:0,ambiguousPrimary:443}};
+ for(const a of [warning,{limited:false,lowConfidence:true},{limited:false,verifiedPair:true,legacy:false}]){
+  assert.equal(U.canDismissStatus(a,false,false),true);assert.equal(U.collapseStatus(a,false,false),false);
+  const dismissed={...a,statusDismissed:true};assert.equal(U.canDismissStatus(dismissed,false,false),false);assert.equal(U.collapseStatus(dismissed,false,false),true);
+  assert.equal(U.collapseStatus(dismissed,true,false),false);assert.equal(U.collapseStatus(dismissed,false,true),false);assert.equal(U.collapseStatus({...dismissed,limited:true},false,false),false);
+  assert.equal(U.canDismissStatus(a,true,false),false);assert.equal(U.canDismissStatus(a,false,true),false);assert.equal(U.canDismissStatus({...a,limited:true},false,false),false);
+ }
+ assert.equal(U.canDismissStatus(null,false,false),false);assert.equal(U.canDismissStatus({limited:false},false,false),false);assert.match(U.alignmentStatus({...warning,statusDismissed:true},false),/443 additional primary cues/);
+});

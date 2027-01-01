@@ -13,6 +13,8 @@ p.getPlayerResponse=()=>{const id=new URL(location.href).searchParams.get('v');r
 p.seekTo=(seconds,exact)=>{v.currentTime=seconds};p.playVideo=()=>v.play();p.pauseVideo=()=>v.pause();</script>'''
 rows=[(1000,1000,'Wir sind schon zu Hause.'),(5000,1000,'Der Tisch ist gedeckt.'),*[(10000+i*1000,900,'Wir haben alles vorbereitet.') for i in range(6000)],(6013000,1000,'Das Essen schmeckt wunderbar.'),(6020000,1000,'Wir räumen den Tisch ab.')]
 support=list(rows);support[3002]=(*support[3002][:2],'Wir haben alles bearbeitet.')
+ambiguous_rows=[(1000,1000,'Wiederholen wir den Text.'),(3000,1000,'Die erste Zeile ist hier.'),(5000,1000,'Dieser Satz fehlt.'),(7000,1000,'Wir lesen die zweite Zeile.'),(9000,1000,'Wiederholen wir den Text.'),(11000,1000,'Ein Satz besteht'),(12000,1000,'aus mehreren Wörtern.'),(15000,1000,'Jetzt sind wir fertig.')]
+ambiguous_support=[ambiguous_rows[0],ambiguous_rows[1],(5000,1000,'Unabhängige eingeblendete Bildbeschreibung.'),ambiguous_rows[3],ambiguous_rows[4],(11000,2000,'Ein Satz besteht aus mehreren Zeichen.'),ambiguous_rows[7]]
 def track(cues):return {'events':[{'tStartMs':s,'dDurationMs':d,'segs':[{'utf8':t}]} for s,d,t in cues]}
 with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(root/'build'/'chrome-mining',ext)
@@ -35,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
               a,b=rng[6:].split('-');a=int(a or 0);b=min(int(b or len(data)-1),len(data)-1);r.fulfill(status=206,content_type='video/mp4',headers={'Accept-Ranges':'bytes','Content-Range':f'bytes {a}-{b}/{len(data)}'},body=data[a:b+1])
             else:r.fulfill(status=200,content_type='video/mp4',headers={'Accept-Ranges':'bytes'},body=data)
           elif '/api/timedtext?' in u:
-            params=parse_qs(urlsplit(u).query);r.fulfill(status=200,content_type='application/json',body=json.dumps(track(support if params.get('kind')==['asr'] else rows)))
+            params=parse_qs(urlsplit(u).query);asr=params.get('kind')==['asr'];cues=(ambiguous_support if asr else ambiguous_rows) if params.get('v')==['fixtureAmbiguousAlignment'] else (support if asr else rows);r.fulfill(status=200,content_type='application/json',body=json.dumps(track(cues)))
           else:r.fulfill(status=404,body='')
         ctx.route('**/*',route);url='https://www.youtube.com/watch?v=fixtureDenseAlignment'
         mode=page.get_by_role('combobox',name='CC mode');line=page.locator('.sm-line');status=page.locator('.sm-merge-note').first;status_row=page.locator('.sm-merge-status');more=page.get_by_role('button',name='Review more (AI)',exact=True)
@@ -53,9 +55,15 @@ with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
         page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('saved locally')",timeout=15000)
         keys=worker.evaluate('cacheReads.slice()');assert len(keys)==4
         data_saved=worker.evaluate("async key=>{const q=await durableMerge.get(key,fingerprint,'de'),r=q.entry.result;return {coverage:r.alignmentCoverage,count:r.rows.length,text:r.rows.find(x=>x.id===3002).text,lowConfidence:r.lowConfidence}}",keys[0]);assert data_saved=={'coverage':{'primaryCues':6004,'skippedBlocks':1,'skippedPrimary':6000,'ambiguousPrimary':0},'count':6004,'text':'Wir haben alles vorbereitet.','lowConfidence':False}
+        # Dismiss explicitly without changing playback, cache, or native review.
+        hide=page.get_by_role('button',name='Hide status',exact=True);change=page.get_by_role('button',name='Change',exact=True)
+        assert hide.is_visible();hide.press('Enter');assert not hide.is_visible() and change.evaluate('e=>document.activeElement===e');assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')&&e.getBoundingClientRect().height<=1");assert paid()==0 and 'Wir haben alles vorbereitet.' in line.inner_text()
+        change.press('Enter');assert warning_visible() and 'Alignment skipped 6000 primary cues' in status.inner_text() and not hide.is_visible();change.press('Enter');assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')")
+        assert paid()==0 and worker.evaluate("async key=>(await durableMerge.get(key,fingerprint,'de')).entry.result.alignmentCoverage.skippedPrimary",keys[0])==6000
         # Reopen the result from a fresh page to prove durable warning metadata,
         # not merely current-tab state. No additional AI or Review more needed.
-        open_video();mode.press('End');active(True);assert paid()==0 and warning_visible() and not more.is_visible();assert 'Alignment skipped 6000 primary cues in 1 block' in status.inner_text()
+        open_video();mode.press('End');active(True);assert paid()==0 and warning_visible() and not more.is_visible();assert 'Alignment skipped 6000 primary cues in 1 block' in status.inner_text() and hide.is_visible()
+        page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');hide.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')") and paid()==0;page.set_viewport_size({'width':1280,'height':900})
         # A previous current-key result lacking diagnostic metadata is unknown,
         # not zero coverage: preserve a manual edit and show the warning.
         worker.evaluate("""async key=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.key===key);delete e.result.alignmentCoverage;const q=e.result.rows.find(x=>x.id===4);q.review={primary:{text:q.text,words:q.words},support:'Earlier alternative.',proposal:'Earlier alternative.',reason:'Optional',resolved:true};q.text='Manually saved correction.';q.words=null;await chrome.storage.local.set({[k]:bucket})}""",keys[0])
@@ -65,5 +73,8 @@ with tempfile.TemporaryDirectory(prefix='sm-density-') as tmp:
         worker.evaluate("""async keys=>{const k='subtitleMineSmartMergeCacheV1',bucket=(await chrome.storage.local.get(k))[k],e=bucket.entries.find(x=>x.key===keys[0]);e.key=keys[1];await chrome.storage.local.set({[k]:bucket})}""",keys)
         open_video();mode.press('End');active(True);assert paid()==0 and status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')&&e.getBoundingClientRect().height<=1");assert 'Manually saved correction.' in line.inner_text()
         page.get_by_role('button',name='Change',exact=True).click();assert 'Alignment coverage not recorded' in status.inner_text() and status_row.evaluate('e=>e.getBoundingClientRect().height>1');assert not errors,errors
-        print('PASS Chromium: exact 6000 skipped primary cues within confident timing anchors; 0 AI requests, visible warning, durable metadata, current unknown warning and legacy compact/manual reuse.')
+        # The user's reported warning is ambiguity, rather than a work limit.
+        # A new video must reveal its own warning even after another is hidden.
+        page.goto('https://www.youtube.com/watch?v=fixtureAmbiguousAlignment');page.wait_for_selector('#subtitle-mine-bar');page.evaluate("fetch('/api/timedtext?v=fixtureAmbiguousAlignment&lang=de&fmt=json3')");page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&document.querySelector('video').readyState>=3");seek(11.5);mode.press('End');active();assert paid()==0 and warning_visible() and '2 additional primary cues' in status.inner_text() and hide.is_visible();assert 'Ein Satz besteht' in line.inner_text();hide.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')") and paid()==0;change.click();assert warning_visible() and '2 additional primary cues' in status.inner_text();change.click();assert status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')");assert not errors,errors
+        print('PASS Chromium: skipped 6000 primary cues and ambiguous alternatives; 0 AI requests, visible/dismissible warnings, keyboard and mobile close, Change details, durable metadata, current unknown warning and legacy compact/manual reuse.')
       finally:ctx.close()
