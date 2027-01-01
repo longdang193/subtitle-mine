@@ -26,9 +26,7 @@ class SentencePauseModeTest {
         paused: Boolean = false,
         session: String = "one",
         active: Boolean = true,
-        natural: Boolean = true,
-    ): StudyAction? =
-        driver.tick(StudyTick("video", ms, session, paused, segments, settings, active = active, naturalSubtitlesEnabled = natural))
+    ): StudyAction? = driver.tick(StudyTick("video", ms, session, paused, segments, settings, active = active))
 
     @Test
     fun shortRowsPauseOnlyAtTheSentenceEndAndContinueAfterPlay() {
@@ -73,15 +71,20 @@ class SentencePauseModeTest {
     }
 
     @Test
-    fun originalLineModeAndUnavailableGroupingKeepLineBoundaries() {
+    fun lineModeStillPausesAtEachRowButSentenceModeNeedsNoGrouping() {
         val line = setting.copy(playMode = StudyPlayMode.PAUSE_AFTER_LINE)
-        for ((segments, settings) in listOf(rows to line, rows.map { it.copy(sentence = null) } to setting)) {
-            val driver = StudyPlaybackDriver()
-            at(driver, 1100, segments, settings)
-            assertEquals(StudyAction.Pause, at(driver, 1930, segments, settings))
-            assertNull(at(driver, 2010, segments, settings))
-            assertEquals(StudyAction.Pause, at(driver, 2910, segments, settings))
-        }
+        val driver = StudyPlaybackDriver()
+        at(driver, 1100, rows, line)
+        assertEquals(StudyAction.Pause, at(driver, 1930, rows, line))
+        assertNull(at(driver, 2010, rows, line))
+        assertEquals(StudyAction.Pause, at(driver, 2910, rows, line))
+
+        val ungrouped = rows.map { it.copy(sentence = null) }
+        val sentenceDriver = StudyPlaybackDriver()
+        at(sentenceDriver, 1100, ungrouped)
+        assertNull(at(sentenceDriver, 1930, ungrouped))
+        assertNull(at(sentenceDriver, 2010, ungrouped))
+        assertEquals(StudyAction.Pause, at(sentenceDriver, 2910, ungrouped))
         assertEquals(StudyPlayMode.NORMAL, storedStudyPlayMode(null))
         assertEquals(StudyPlayMode.PAUSE_AFTER_LINE, storedStudyPlayMode("pause_after_line"))
         assertEquals(StudyPlayMode.PAUSE_AFTER_SENTENCE, storedStudyPlayMode("pause_after_sentence"))
@@ -115,7 +118,7 @@ class SentencePauseModeTest {
     }
 
     @Test
-    fun naturalFlowOffPausesAtEachDisplayedLineWithoutRemovingTranslationSlices() {
+    fun naturalFlowOffStillPausesAtBothPunctuatedSentencesWithoutChangingTranslationSlices() {
         val text = "Ich gehe heute nach Hause. Morgen besuche ich meine Freunde."
         val words = text.split(' ').mapIndexed { i, word -> SubtitleWord(word, 1000 + i * 400L, 1400 + i * 400L) }
         val end = words.last().endMs
@@ -124,11 +127,114 @@ class SentencePauseModeTest {
         assertEquals(2, displayed.size)
         assertTrue(displayed.all { it.sentence?.text == text })
         val driver = StudyPlaybackDriver()
-        val stops = (1000L..end step 33).filter { at(driver, it, displayed, natural = false) == StudyAction.Pause }
+        val stops = (1000L..end step 33).filter { at(driver, it, displayed) == StudyAction.Pause }
         assertEquals(2, stops.size)
         displayed.zip(stops).forEach { (row, stop) ->
             assertTrue(stop in (row.endMs - STUDY_PAUSE_LEAD_MS)..row.endMs)
         }
+    }
+
+    @Test
+    fun reportedGermanFragmentDoesNotPauseEvenAcrossGroupingAndTimingGap() {
+        val source = listOf(
+            SubtitleSegment(0, 1000, 3000, "19 Menschen sind in diesem"),
+            SubtitleSegment(1, 4700, 6300, "Eisfall bereits gestorben."),
+            SubtitleSegment(2, 6500, 8000, "Wir haben dich fest."),
+        )
+        for (natural in listOf(false, true)) {
+            for (format in CaptionFormat.entries) {
+                val displayed = captionDisplaySegments(source, format, natural)
+                assertEquals(3, displayed.size)
+                assertNull(displayed.first().sentence)
+                val driver = StudyPlaybackDriver()
+                val stops = (1000L..8000L step 33).filter { at(driver, it, displayed) == StudyAction.Pause }
+                assertEquals(2, stops.size)
+                assertTrue(stops[0] in 6200..6300)
+                assertTrue(stops[1] in 7900..8000)
+            }
+        }
+    }
+
+    @Test
+    fun multipleSentenceEndsInOneRowUseActualWordTimesAndNotTheDisplayEnd() {
+        val words = listOf(
+            SubtitleWord("Hallo.", 1000, 1400),
+            SubtitleWord("Wir", 1800, 2000),
+            SubtitleWord("gehen.", 2000, 2500),
+        )
+        val combined = listOf(SubtitleSegment(0, 1000, 3000, "Hallo. Wir gehen.", words = words))
+        assertEquals(listOf(1400L, 2500L), sentencePauseBoundaries(combined))
+        val driver = StudyPlaybackDriver()
+        assertNull(at(driver, 1050, combined))
+        assertEquals(StudyAction.Pause, at(driver, 1300, combined))
+        assertNull(at(driver, 1330, combined, paused = true))
+        assertNull(at(driver, 1290, combined))
+        assertNull(at(driver, 1380, combined))
+        assertEquals(StudyAction.Pause, at(driver, 2400, combined))
+        assertNull(at(driver, 2990, combined))
+    }
+
+    @Test
+    fun unpunctuatedAndAmbiguousRowsNeverGuessSentenceEnds() {
+        val fragments = listOf(
+            SubtitleSegment(0, 1000, 2000, "Wir lernen"),
+            SubtitleSegment(1, 2100, 3000, "mit Dr."),
+            SubtitleSegment(2, 3100, 4000, "Müller..."),
+            SubtitleSegment(3, 5000, 6000, "bis morgen"),
+        )
+        assertEquals(emptyList<Long>(), sentencePauseBoundaries(fragments))
+        val driver = StudyPlaybackDriver()
+        assertEquals(emptyList<Long>(), (1000L..6200L step 33).filter { at(driver, it, fragments) == StudyAction.Pause })
+    }
+
+    @Test
+    fun explicitReplayDoesNotPauseTwiceWhenTheLastWordEndsBeforeTheDisplayRow() {
+        val replayRows = listOf(
+            SubtitleSegment(0, 1000, 3000, "Hallo.", words = listOf(SubtitleWord("Hallo.", 1000, 2000))),
+            SubtitleSegment(1, 3100, 4000, "Bis bald."),
+        )
+        val explicit = setting.copy(pauseAfterReplay = true)
+        val driver = StudyPlaybackDriver()
+        driver.learnerSeek(1000)
+        assertNull(at(driver, 1100, replayRows, explicit))
+        assertNull(at(driver, 1900, replayRows, explicit))
+        assertEquals(StudyAction.Pause, at(driver, 2900, replayRows, explicit))
+        assertNull(at(driver, 2950, replayRows, explicit, paused = true))
+        assertNull(at(driver, 2950, replayRows, explicit))
+        assertNull(at(driver, 3150, replayRows, explicit))
+        assertEquals(StudyAction.Pause, at(driver, 3900, replayRows, explicit))
+    }
+
+    @Test
+    fun sentenceBoundariesRespectClosingQuotesDecimalNumbersAndAbbreviations() {
+        val row = SubtitleSegment(0, 1000, 5000, "Dr. Meyer sagt: 3.5 ist richtig.")
+        val stops = sentencePauseBoundaries(listOf(row))
+        assertEquals(listOf(5000L), stops)
+        val quoted = SubtitleSegment(1, 6000, 7000, "Ja!”")
+        assertEquals(listOf(7000L), sentencePauseBoundaries(listOf(quoted)))
+        val cjk = SubtitleSegment(2, 8000, 9000, "好。", words = listOf(SubtitleWord("好。", 8000, 9000)))
+        assertEquals(listOf(9000L), sentencePauseBoundaries(listOf(cjk)))
+    }
+
+    @Test
+    fun incompleteWordTimingCannotPauseBeforeTheUntimedSentenceTail() {
+        val row = SubtitleSegment(
+            0, 1000, 4000, "Wir gehen heute nach Hause.",
+            words = listOf(SubtitleWord("Wir", 1000, 1400), SubtitleWord("gehen", 1400, 2000)),
+        )
+        assertEquals(listOf(4000L), sentencePauseBoundaries(listOf(row)))
+    }
+
+    @Test
+    fun seekIntoAnAlreadyEndingSentenceDoesNotImmediatelyPause() {
+        val driver = StudyPlaybackDriver()
+        at(driver, 1100)
+        at(driver, 2050)
+        assertEquals(StudyAction.Pause, at(driver, 2900))
+        assertNull(at(driver, 2950, session = "seek"))
+        assertNull(at(driver, 2970, session = "seek"))
+        assertNull(at(driver, 3050, session = "seek"))
+        assertEquals(StudyAction.Pause, at(driver, 4000, session = "seek"))
     }
 
     @Test

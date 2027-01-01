@@ -9,7 +9,7 @@
     <string name="study_play_mode_pause_after">Jeda setelah setiap baris</string>
     <string name="study_play_mode_pause_after_description">Berhenti sejenak saat setiap baris subtitle selesai. Tekan putar untuk baris berikutnya.</string>
     <string name="study_play_mode_pause_sentence">Jeda setelah setiap kalimat</string>
-    <string name="study_play_mode_pause_sentence_description">Jeda di akhir setiap kalimat, atau setiap baris jika batas kalimat tidak tersedia. Tekan putar untuk melanjutkan.</string>
+    <string name="study_play_mode_pause_sentence_description">Jeda di akhir kalimat bertanda baca, meski terbagi menjadi beberapa baris. Untuk subtitle tanpa tanda akhir kalimat, gunakan mode baris.</string>
     <string name="study_play_mode_read_first">Baca dulu</string>
     <string name="study_play_mode_read_first_description">Berhenti di awal setiap baris agar Anda bisa membacanya sebelum mendengarnya.</string>
     <string name="study_play_mode_listen_first">Dengar dulu</string>

@@ -9,7 +9,7 @@
     <string name="study_play_mode_pause_after">Pause after each line</string>
     <string name="study_play_mode_pause_after_description">Pauses when each subtitle line ends. Press play for the next line.</string>
     <string name="study_play_mode_pause_sentence">Pause after each sentence</string>
-    <string name="study_play_mode_pause_sentence_description">Pauses at the end of each sentence, or line when sentence boundaries are unavailable. Press play to continue.</string>
+    <string name="study_play_mode_pause_sentence_description">Pauses at punctuated sentence ends, even across subtitle lines. For subtitles without sentence punctuation, use line mode.</string>
     <string name="study_play_mode_read_first">Read first</string>
     <string name="study_play_mode_read_first_description">Stops at the start of each line so you can read it before you hear it.</string>
     <string name="study_play_mode_listen_first">Listen first</string>
