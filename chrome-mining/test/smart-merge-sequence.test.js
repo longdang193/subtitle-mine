@@ -41,3 +41,42 @@ test('rolling source boundaries and already displayed leading/trailing words are
  const prefix=targetFixture();prefix.p[1]=row(5,6,'Ah, Nudeln,');prefix.s[1]=prefix.p[1];assert.equal(pick(prefix.p,prefix.s).target.text,prefix.p[2].text);
  const a=[row(1,2,'Das ist der Anfang.'),row(5,6,'Das Wetter ist schön.'),row(8,9.2,'Wir gehen heute Abend gemeinsam'),row(11,12,'weiter spazieren.'),row(15,16,'Das ist das Ende.')],b=a.map((r,i)=>i===2?{...r,text:'Wir gehen heute Abend gemeinsam weiter spazieren.'}:r);assert.equal(pick(a,b).target.text,a[2].text);
 });
+
+
+test('multi-cue neighboring expansion words remain original across consecutive subtitle boundaries',()=>{
+ function applyExact(primary,support,targetText){
+  const plan=M.plan(primary,support,{verified:true,language:'de'}),target=plan.rows.find(r=>r.primary?.text===targetText);assert.ok(target);
+  const batch=M.batches(plan.rows).flat().filter(x=>x.id===target.id),context=M.batchContext('',plan.rows,batch);assert.equal(batch.length,1);
+  assert.ok(M.apply(plan.rows,[{id:target.id,decision:'support',text:target.support}],batch,context.corroborated,'de'));
+  return {target,rendered:M.materialize(plan.rows),context};
+ }
+ const target='Wir gehen heute Abend gemeinsam',full=target+' weiter spazieren.';
+ const base=[row(1,2,'Das ist der Anfang.'),row(5,6,'Das Wetter ist schön.'),row(8,9.2,target),row(11,11.4,'weiter'),row(11.5,12,'spazieren.'),row(15,16,'Das ist das Ende.')];
+ const fullSupport=base.map((r,i)=>i===2?{...r,text:full}:r);
+ const a=applyExact(base,fullSupport,target);assert.equal(a.target.text,target);assert.equal(a.context.corroborated.size,0);assert.deepEqual(a.rendered,base);
+ // The next two words are still outside the selected two-cue support span;
+ // do not mistake the second selected fragment for a neighboring cue.
+ const splitSupport=[...base.slice(0,2),row(7.7,8.2,'Wir gehen heute'),row(8.3,9.2,'Abend gemeinsam weiter spazieren.'),...base.slice(3)];
+ const b=applyExact(base,splitSupport,target);assert.equal(b.target.support,full);assert.equal(b.target.text,target);assert.deepEqual(b.rendered,base);
+ // Check the supporting side independently: genuinely unmatched following
+ // source gaps are displayed once, but are not copied again into the target.
+ const noPrimaryNeighbors=base.filter((_,i)=>i!==3&&i!==4),supportOnly=applyExact(noPrimaryNeighbors,splitSupport,target);assert.equal(supportOnly.target.text,target);assert.equal(supportOnly.context.corroborated.size,0);assert.equal(supportOnly.rendered.filter(r=>r.text==='weiter').length,1);assert.equal(supportOnly.rendered.filter(r=>r.text==='spazieren.').length,1);
+ const genuineSplit=splitSupport.filter((_,i)=>i!==4&&i!==5);assert.equal(applyExact(noPrimaryNeighbors,genuineSplit,target).target.text,full);
+ // Symmetric leading text can be split across the preceding two cues.
+ const short='Mein Lieblingsmesser.',expanded='Ah, Nudeln, mein Lieblingsessen.';
+ const preceding=[row(1,2,'Das ist der Anfang.'),row(5,5.3,'Ah,'),row(5.4,6,'Nudeln,'),row(8,9.2,short),row(11,12,'Wir gehen nach Hause.'),row(15,16,'Das ist das Ende.')];
+ const supportPrefix=preceding.map((r,i)=>i===3?{...r,text:expanded}:r);
+ const c=applyExact(preceding,supportPrefix,short);assert.equal(c.target.text,short);assert.equal(c.context.corroborated.size,0);assert.deepEqual(c.rendered,preceding);
+ // A pause inside the neighboring phrase is still the same split stream;
+ // subtitle timing is not exact, and the 10s local evidence bound covers it.
+ const paused=base.map((r,i)=>i===4?row(13.5,14,'spazieren.'):r),pausedSupport=paused.map((r,i)=>i===2?{...r,text:full}:r);
+ assert.equal(applyExact(paused,pausedSupport,target).target.text,target);
+ // The final long word alone is a meaningful partial duplicate. A lone
+ // short partial token should not block an otherwise legitimate expansion.
+ const partial=base.filter((_,i)=>i!==3),partialSupport=partial.map((r,i)=>i===2?{...r,text:full}:r);assert.equal(applyExact(partial,partialSupport,target).target.text,target);
+ // Partial mismatch, a completed sentence boundary, or a match outside the
+ // bounded local window must not veto an otherwise legitimate expansion.
+ const separate=base.map((r,i)=>i===3?{...r,text:'weiter.'}:r),different=base.map((r,i)=>i===4?{...r,text:'arbeiten.'}:r),distant=base.map((r,i)=>i===4?row(21,22,'spazieren.'):i===5?row(24,25,r.text):r);
+ const shortPartial=base.filter((_,i)=>i!==3).map((r,i)=>i===3?{...r,text:'da.'}:r),shortSupport=shortPartial.map((r,i)=>i===2?{...r,text:target+' gleich da.'}:r);assert.equal(applyExact(shortPartial,shortSupport,target).target.text,target+' gleich da.');
+ for(const p of [separate,different,distant]){const s=p.map((r,i)=>i===2?{...r,text:full}:r);const result=applyExact(p,s,target);assert.equal(result.target.text,full,JSON.stringify(p.slice(3,5)));}
+});

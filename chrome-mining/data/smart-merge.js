@@ -109,7 +109,28 @@
   const continuation=(a,b)=>b.start-a.end<=1.5&&(/[,;:]\s*$/u.test(a.text)||(!/[.!?]\s*$/u.test(a.text)&&/^\p{Ll}/u.test(b.text.trim())));
   const tokenList=text=>norm(text).split(' ').filter(Boolean);
   function suffixEquals(words,tail){return tail.length>0&&words.length>=tail.length&&tail.every((t,i)=>words[words.length-tail.length+i]===t)}
-  function prefixEquals(words,head){return head.length>0&&head.every((t,i)=>words[i]===t)}
+  // A phrase already displayed may straddle more than one short cue. Match
+  // only from the immediate neighbor's boundary, in the chosen direction;
+  // no scanning past unrelated tokens or across completed dialogue. The
+  // bounded local window tolerates pauses and imprecise subtitle timestamps.
+  function neighboringPhrase(rows,index,phrase,direction,edge){
+    if(!phrase.length)return false;
+    function matches(expected){
+      let at=direction>0?0:expected.length-1,previous=null;
+      for(let n=0,i=index;n<3&&i>=0&&i<rows.length;n++,i+=direction){
+        const cue=rows[i],words=tokenList(cue.text);if(!words.length||(direction>0?cue.start-edge:edge-cue.end)>10)return false;
+        if(previous){const before=direction>0?previous:cue;if(/[.!?]\s*$/u.test(before.text))return false}
+        if(direction>0){for(const word of words){if(word!==expected[at++])return false;if(at===expected.length)return true}}
+        else {for(let j=words.length-1;j>=0;j--){if(words[j]!==expected[at--])return false;if(at<0)return true}}
+        previous=cue;
+      }
+      return false;
+    }
+    // Veto the whole added phrase, or a substantial literal overlap at its
+    // outer boundary. A lone short partial word is not meaningful evidence.
+    for(let n=phrase.length;n>=1;n--){const boundary=direction>0?phrase.slice(-n):phrase.slice(0,n);if((n===phrase.length||n>=2||boundary[0].length>=6)&&matches(boundary))return true}
+    return false;
+  }
   function rollingBoundary(previous,next){
     if(next.start>=previous.end-.08)return false;
     const left=tokenList(previous.text),right=tokenList(next.text);
@@ -397,7 +418,7 @@
     if(old.length<2||old.length>10||extra!==2||!content||/^(?:genau|natürlich|okay|richtig|morgen|heute|gestern|wirklich|ja|well|right|exactly|really|okay|sure|today|tomorrow|yesterday)$/iu.test(content)||next.some(w=>!plainWord.test(w)))return false;
     // Do not copy a rolling/repeated leading fragment already present in an
     // adjacent cue, even if the remaining compound correspondence is strong.
-    const prefixWords=next.slice(0,extra);if([a[h-1],b[k-1]].some(r=>r&&suffixEquals(tokenList(r.text),prefixWords)))return false;
+    const prefixWords=next.slice(0,extra);if(neighboringPhrase(a,h-1,prefixWords,-1,p.start)||neighboringPhrase(b,k-1,prefixWords,-1,b[k].start))return false;
     let changed=-1,common=false;
     for(let i=0;i<old.length;i++){const word=next[i+extra];if(old[i]===word){if(word.length>=4)common=true;continue}if(changed>=0||!closeLongCompound(old[i],word)||protectedNameWord(old[i],language)||protectedNameWord(word,language))return false;changed=i}
     if(!common||changed<0)return false;
@@ -479,7 +500,8 @@
     const excerpts=[before.primary,after.primary].map(identity);if(excerpts.some(t=>!nativeText(t,160)||t.isWellFormed?.()===false))return null;
     const repaired=repeatedLongRepair(p.text,q.text,...excerpts);
     const repeated=!!repaired&&!protectedNameWord(repaired.old,language)&&!protectedNameWord(repaired.next,language)&&!oldVariantNearby(a,contradictions[0],pair.i,repaired.old)&&!oldVariantNearby(b,contradictions[1],pair.j,repaired.old,pair.j+pair.l);
-    const trailing=exactTrailingExpansion(p.text,q.text)&&![a[pair.i+1],b[pair.j+pair.l]].some(r=>r&&prefixEquals(tokenList(r.text),tokenList(q.text.slice(p.text.length))));
+    const trailingWords=tokenList(q.text.slice(p.text.length));
+    const trailing=exactTrailingExpansion(p.text,q.text)&&!neighboringPhrase(a,pair.i+1,trailingWords,1,p.end)&&!neighboringPhrase(b,pair.j+pair.l,trailingWords,1,q.end);
     if(!leadingExpansion(a,b,pair.i,pair.j,pair.l,q.text,language,contradictions)&&!repeated&&!trailing)return null;
     // Retain a source interval only if the existing cache can restore either
     // alternative without overlap. Otherwise display at the observed primary
