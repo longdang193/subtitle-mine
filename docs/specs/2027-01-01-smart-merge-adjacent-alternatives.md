@@ -10,3 +10,6 @@ A shorter incorrect primary cue may occur just after a fuller supporting cue of 
 - Browser-only PR; no APK/release, no paid calls, no publication of private video metadata or transcript.
 
 Single-track review remains explicit: DE/EN absent-support proposals may only be one alphabetic character change within one otherwise structurally identical word (same fact screen, no punctuation, token-count, spacing or initial-case change). It is never automatically rendered; only optional comparison and deliberate user acceptance may change the cue. Single-track reviewed coverage and continuation are a separate coordinated UI change.
+
+## Exact predecessor cache reuse
+Probe the current v5 receipt first, then the exact v4 evidence receipt (same full source fields, verified audio context, review-all flag, verified-pair bit and native fingerprint), then the historical v2 receipt (its original context and key format). Older valid results retain their original key, rendered timings and deliberate edits; label them earlier conservative results and require explicit cache clear/reselection for new policy requests. Invalid or expired candidates fall through; no cache scan or cross-fingerprint migration. The exact source/revision, epoch and clear-generation guards apply across each asynchronous lookup.

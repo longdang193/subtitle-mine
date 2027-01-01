@@ -1,6 +1,6 @@
 // Local, source-grounded alignment. AI never receives or creates timings.
 (() => {
-  const version='smart-merge-v5-adjacent',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
+  const version='smart-merge-v5-adjacent',legacyEvidenceVersion='smart-merge-v4-evidence',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
   const supported=new Set(['en','de','vi','es','fr','it','pt','nl','ja','ko','zh','ru','pl','ar','tr']);
   const unsafe=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
   const nativeText=(x,max)=>typeof x==='string'&&x.length<=max&&!unsafe.test(x);
@@ -454,5 +454,5 @@
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,legacyEvidenceVersion,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
 })();

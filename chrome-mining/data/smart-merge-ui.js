@@ -188,24 +188,36 @@
       const revisions=JSON.stringify([left.key,left.bindingRevision??null,right?.key,right?.bindingRevision??null]);
       const canResume=()=>cacheAtStart===cacheGeneration&&checkpoint?.generation===cacheAtStart&&checkpoint.key===key&&checkpoint.revisions===revisions;
       if(continuation&&(!canResume()||checkpoint!==continuation)){checkpoint=null;throw fault('stale_progress','AI review')}
-      phase='cache';let lookupKey=key,stored=await cacheMessage('smart_merge_cache_get',{key,fingerprint,lang:catalog.language});
-      if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);
-      let cached=cacheAtStart===cacheGeneration?cache.get(key):null;if(cached&&Date.now()-cached.created>C.ttl){cache.delete(key);cached=null}
-      // Earlier policies never recorded the native support decision explicitly.
-      // A valid older result can still be watched, without rewriting it or
-      // spending again. The new policy/prompt gets its own key on a fresh run.
-      if(!cached&&!allowed(stored)&&cacheAtStart===cacheGeneration&&M.legacyVersion){
-        const legacyKey=await M.digest(JSON.stringify([M.legacyVersion,...sourceFields,legacyContext,reviewEverything,fingerprint]));if(!valid(epoch))throw Error('cancelled');
-        const legacy=await cacheMessage('smart_merge_cache_get',{key:legacyKey,fingerprint,lang:catalog.language});if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);
-        const memory=cache.get(legacyKey);if(memory&&Date.now()-memory.created>C.ttl)cache.delete(legacyKey);
-        if(cacheAtStart===cacheGeneration&&(allowed(legacy)||cache.has(legacyKey))){lookupKey=legacyKey;stored=legacy;cached=cache.get(legacyKey)||null}
+      phase='cache';let cacheToken=null;
+      // Probe the exact current key first, then the two known predecessor
+      // schemas. v4 used the verified audio context and pair flag, unlike v2.
+      // Never scan the cache by video/track or loosen the native receipt.
+      const predecessorInputs=[
+        M.legacyEvidenceVersion?[M.legacyEvidenceVersion,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]:null,
+        M.legacyVersion?[M.legacyVersion,...sourceFields,legacyContext,reviewEverything,fingerprint]:null
+      ].filter(Boolean);
+      for(const inputs of [null,...predecessorInputs]){
+        if(cacheAtStart!==cacheGeneration)break;
+        const lookupKey=inputs?await M.digest(JSON.stringify(inputs)):key;if(!valid(epoch))throw Error('cancelled');
+        if(cacheAtStart!==cacheGeneration)break;
+        const stored=await cacheMessage('smart_merge_cache_get',{key:lookupKey,fingerprint,lang:catalog.language});
+        if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);
+        if(cacheAtStart!==cacheGeneration)break;
+        const token=C.token(stored?.clearToken)?stored.clearToken:null;if(token)cacheToken=token;
+        let cached=cache.get(lookupKey);
+        // A cross-tab clear receipt can reach us before its storage event.
+        // Never revive an in-memory result with a different known token.
+        if(cached&&(Date.now()-cached.created>C.ttl||token&&C.token(cached.cacheToken)&&cached.cacheToken!==token)){cache.delete(lookupKey);cached=null}
+        if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.cacheToken=token;cached.label=label;cached.single=single;cached.legacy=lookupKey!==key;remember(cached);endNative();activate(cached,true);if(token&&stored.status==='miss')persist(cached);return}
+        if(token&&allowed(stored)&&stored.entry?.key===lookupKey&&stored.entry.fingerprint===fingerprint&&stored.entry.result?.lang===catalog.language&&Number.isFinite(stored.entry.created)&&Date.now()-stored.entry.created<=C.ttl){
+          cached=C.decode(stored.entry.result,{key:lookupKey,fingerprint,created:stored.entry.created,label,cacheToken:token,storageStatus:'saved locally',legacy:lookupKey!==key});
+          if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.single=single;remember(cached);endNative();activate(cached,true);return}
+        }
+        // Bad or expired newer entries do not hide an independently valid
+        // earlier exact result. For a matching old receipt, explicit Clear
+        // enables the user to request a new policy run.
       }
-      const cacheToken=cacheAtStart===cacheGeneration&&C.token(stored?.clearToken)?stored.clearToken:null;
-      if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.cacheToken=cacheToken;cached.label=label;cached.single=single;cached.legacy=lookupKey!==key;remember(cached);endNative();activate(cached,true);if(cacheToken&&stored.status==='miss')persist(cached);return}
-      if(cacheToken&&allowed(stored)&&stored.entry?.key===lookupKey&&stored.entry.fingerprint===fingerprint&&stored.entry.result?.lang===catalog.language&&Number.isFinite(stored.entry.created)&&Date.now()-stored.entry.created<=C.ttl){
-        cached=C.decode(stored.entry.result,{key:lookupKey,fingerprint,created:stored.entry.created,label,cacheToken,storageStatus:'saved locally',legacy:lookupKey!==key});
-        if(cached){cached.rows=M.pruneCachedGaps(cached.rows,left.rows);cached.single=single;remember(cached);endNative();activate(cached,true);return}
-      }
+      if(cacheAtStart!==cacheGeneration)cacheToken=null;
       phase='alignment';
       // A trusted Retry/Review more gesture may continue successful batches
       // only with this exact source, revision, context, and model receipt.
