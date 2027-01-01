@@ -864,7 +864,7 @@ class StudyPlaybackTest {
     }
 
     @Test
-    fun sentencePauseRunnerUsesTheCurrentNaturalFlowSetting() {
+    fun sentencePauseRunnerIsIndependentOfTheCurrentNaturalFlowSetting() {
         val rows =
             withSentenceSlices(
                 "We go home.",
@@ -878,10 +878,10 @@ class StudyPlaybackTest {
             runner.settings = StudySettings(playMode = StudyPlayMode.PAUSE_AFTER_SENTENCE)
             runner.onSecond("abcdefghijk", 1.1f, "s1")
             runner.onSecond("abcdefghijk", 2.95f, "s1")
-            assertEquals(if (natural) 0 else 1, scripts.count { it == webPauseScript() })
+            assertEquals(0, scripts.count { it == webPauseScript() })
             runner.onSecond("abcdefghijk", 3.6f, "s1")
             runner.onSecond("abcdefghijk", 4.95f, "s1")
-            assertEquals(if (natural) 1 else 2, scripts.count { it == webPauseScript() })
+            assertEquals(1, scripts.count { it == webPauseScript() })
         }
     }
 

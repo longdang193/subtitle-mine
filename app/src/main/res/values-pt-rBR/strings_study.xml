@@ -9,7 +9,7 @@
     <string name="study_play_mode_pause_after">Pausar depois de cada linha</string>
     <string name="study_play_mode_pause_after_description">Pausa quando cada linha de legenda termina. Toque em reproduzir para a próxima.</string>
     <string name="study_play_mode_pause_sentence">Pausar após cada frase</string>
-    <string name="study_play_mode_pause_sentence_description">Pausa no fim de cada frase, ou linha quando os limites das frases não estão disponíveis. Toque em reproduzir para continuar.</string>
+    <string name="study_play_mode_pause_sentence_description">Pausa no fim de frases com pontuação, mesmo em várias linhas. Para legendas sem pontuação de fim de frase, use o modo por linha.</string>
     <string name="study_play_mode_read_first">Ler primeiro</string>
     <string name="study_play_mode_read_first_description">Para no início de cada linha para você lê-la antes de ouvi-la.</string>
     <string name="study_play_mode_listen_first">Ouvir primeiro</string>

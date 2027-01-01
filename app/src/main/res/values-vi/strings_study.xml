@@ -9,7 +9,7 @@
     <string name="study_play_mode_pause_after">Dừng sau mỗi dòng</string>
     <string name="study_play_mode_pause_after_description">Dừng khi mỗi dòng phụ đề kết thúc. Nhấn phát để nghe dòng tiếp theo.</string>
     <string name="study_play_mode_pause_sentence">Dừng sau mỗi câu</string>
-    <string name="study_play_mode_pause_sentence_description">Dừng khi mỗi câu kết thúc, hoặc mỗi dòng nếu không xác định được ranh giới câu. Nhấn phát để tiếp tục.</string>
+    <string name="study_play_mode_pause_sentence_description">Dừng ở cuối câu có dấu kết thúc, kể cả khi câu trải qua nhiều dòng phụ đề. Nếu không có dấu kết thúc câu, hãy dùng chế độ theo dòng.</string>
     <string name="study_play_mode_read_first">Đọc trước</string>
     <string name="study_play_mode_read_first_description">Dừng ở đầu mỗi dòng để bạn đọc trước khi nghe.</string>
     <string name="study_play_mode_listen_first">Nghe trước</string>

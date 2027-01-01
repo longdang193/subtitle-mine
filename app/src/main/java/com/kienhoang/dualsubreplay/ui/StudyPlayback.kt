@@ -102,8 +102,6 @@ internal data class StudyTick(
     /** The picked lines to practice ([LinePractice]), or null. */
     val practice: LinePracticeList? = null,
     val englishSenseGroups: Boolean = false,
-    /** Translation slices can exist even when natural sentence grouping is disabled. */
-    val naturalSubtitlesEnabled: Boolean = true,
 )
 
 /**
@@ -141,6 +139,7 @@ internal val LocalLineLoop = staticCompositionLocalOf<LineLoop?> { null }
  * once, so playing on after its pause goes on to the next line.
  */
 internal class StudyPlaybackDriver {
+    private val sentencePauses = SentencePauseCursor()
     private class OwnSeek(
         val targetMs: Long,
         /** True for a repeat: the line's end is handled again when the seek lands. */
@@ -286,11 +285,17 @@ internal class StudyPlaybackDriver {
         session = tick.sessionId
         if (seek) landSeek(tick.timeMs)
         val (practicing, practiceAction) = practiceTick(tick)
-        if (practicing) return practiceAction
+        if (practicing) {
+            sentencePauses.reset()
+            return practiceAction
+        }
         val loopId = checkLoop(tick)
         if (!landedOnLearnerTarget(seek, tick.timeMs)) return if (gapRate != null) normalSpeed() else null
         passSeekTargets(tick.timeMs)
-        if (loopId != null) return stepLoop(tick, loopId)
+        if (loopId != null) {
+            sentencePauses.reset()
+            return stepLoop(tick, loopId)
+        }
         return stepPlayback(tick)
     }
 
@@ -319,11 +324,24 @@ internal class StudyPlaybackDriver {
         val mode = if (tick.active) tick.settings.effectivePlayMode else StudyPlayMode.NORMAL
         val skip = if (tick.active) tick.settings.skipSilence else SkipSilence.OFF
         if (gapRate != null && (tick.paused || skip.rate == null)) return normalSpeed()
+        val sentencePause =
+            if (mode == StudyPlayMode.PAUSE_AFTER_SENTENCE && tick.segments.isNotEmpty()) {
+                // An explicitly replayed row keeps its own requested stop. Still advance
+                // the sentence clock so resuming does not re-trigger a consumed boundary.
+                sentencePauses.sample(tick).takeUnless { tick.settings.pauseAfterReplay && awaitingReplayPause }
+            } else {
+                sentencePauses.reset()
+                null
+            }
         val awaitingPause = tick.active && tick.settings.pauseAfterReplay && awaitingReplayPause
         val idle = mode == StudyPlayMode.NORMAL && skip == SkipSilence.OFF && !awaitingPause
         if (tick.paused || tick.segments.isEmpty() || idle) return null
         val index = lineAtOrBefore(tick.segments, tick.timeMs)
-        return lineEnd(tick, mode, index) ?: readFirstStart(tick, mode, index) ?: enter(tick, mode, index) ?: silence(tick, skip, index)
+        return lineEnd(tick, mode, index)
+            ?: sentencePause
+            ?: readFirstStart(tick, mode, index)
+            ?: enter(tick, mode, index)
+            ?: silence(tick, skip, index)
     }
 
     /**
@@ -503,6 +521,7 @@ internal class StudyPlaybackDriver {
     }
 
     private fun forgetLines() {
+        sentencePauses.reset()
         entered = null
         handled = null
         readStartHandled = null
@@ -565,8 +584,7 @@ internal class StudyPlaybackDriver {
         return when (mode) {
             StudyPlayMode.LISTEN_FIRST -> if (tick.settings.listenFirstReplay) listenAgain(tick, line) else StudyAction.Pause
             StudyPlayMode.PAUSE_AFTER_LINE, StudyPlayMode.DICTATION -> StudyAction.Pause
-            StudyPlayMode.PAUSE_AFTER_SENTENCE ->
-                StudyAction.Pause.takeIf { pauseReplay || !tick.naturalSubtitlesEnabled || tick.segments[line].endsStudySentence() }
+            StudyPlayMode.PAUSE_AFTER_SENTENCE -> StudyAction.Pause.takeIf { pauseReplay }
             StudyPlayMode.NEW_WORD_LINES -> StudyAction.Pause.takeIf { line in tick.newWordLines || pauseReplay }
             StudyPlayMode.READ_FIRST -> readNext(tick.segments, line + 1) ?: StudyAction.Pause
             StudyPlayMode.REPEAT_LINE -> repeat(tick, line)
@@ -751,11 +769,6 @@ internal fun lineAtOrBefore(
     }
     return candidate
 }
-
-/** Short display rows carry their parent sentence; only its final row is a listening stop.
- * A whole sentence (or an ungrouped source cue) has no slice and keeps its existing boundary.
- */
-internal fun SubtitleSegment.endsStudySentence(): Boolean = sentence?.let { it.index == it.cuts.size } ?: true
 
 /** Where line [index] stops being the line heard: its end, or the next line's start when that comes first. */
 internal fun lineBoundary(
@@ -995,7 +1008,6 @@ internal class StudyPlaybackRunner(
                 englishSenseGroups =
                     current.captionFormat.storageValue == "sense_groups" &&
                         (current.resolvedSourceLanguage ?: current.sourcePreference).substringBefore('-').equals("en", true),
-                naturalSubtitlesEnabled = current.naturalSubtitlesEnabled,
             )
         if (shadowing.waiting && videoId != shadowingVideo) shadowing.cancel()
         val action = driver.tick(tick)
