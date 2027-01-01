@@ -171,7 +171,13 @@
       if(!text.trim()||text.length<4096&&(()=>{try{const data=JSON.parse(text);return Array.isArray(data?.events)&&!data.events.length}catch{return false}})()){if(context.audioVerified)post('smart-merge-native-progress',d,{key:t.key});return await acquireNative(context,t,c.signal,session?.nativeSelection)}
       return text;
     })().then(text=>{
-      if(session?.session===d.session&&!c.signal.aborted&&id()===d.videoId&&sameContext({...context}))post('smart-merge-fetch-result',d,{status:'ok',key:t.key,text});
+      if(session?.session!==d.session||c.signal.aborted||id()!==d.videoId)return;
+      const live=playerContext(context.language),selected=live?.tracks.find(x=>x.key===t.key);
+      if(!live||live.audioKey!==context.audioKey||live.player!==context.player||live.media!==context.media)return;
+      // A newer catalog can advertise a different track under the same key.
+      // Never hand off bytes from a superseded request, even on the same audio.
+      if(!selected||trackBinding(new URL(selected.url))!==trackBinding(new URL(t.url))){post('smart-merge-fetch-result',d,{status:'track_unavailable'});return}
+      post('smart-merge-fetch-result',d,{status:'ok',key:t.key,text});
     }).catch(error=>{if(session?.session===d.session)post('smart-merge-fetch-result',d,{status:timedOut?'track_timeout':['track_access','track_unavailable','track_too_large','track_empty'].includes(error?.message)?error.message:'track_unavailable'})}).finally(()=>{clearTimeout(timeout);jobs.delete(d.requestId)});
   });
   document.addEventListener('yt-navigate-finish',()=>{if(!observedContext.startsWith(id()+'|'))syncObserved(null);if(session&&session.videoId!==id()){post('smart-merge-invalidated',session);stop()}});

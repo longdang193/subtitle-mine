@@ -10,7 +10,8 @@
   function errorMessage(error,phase){const code=Object.hasOwn(statuses,error?.message)?error.message:'unexpected',stage=phases.has(error?.stage)?error.stage:phases.has(phase)?phase:'catalog';return `${statuses[code]||'Smart Merge could not finish this step. Original captions retained.'} (${stage}: ${code})`}
   // The current displayed track is the user's reference, irrespective of
   // YouTube's manual/ASR labels. Only the exact existing receipt authorizes
-  // that default; the same check protects reuse of its observed bytes.
+  // that default. MAIN independently validates exact current URL bindings
+  // before returning observed bytes; this coarse receipt never licenses reuse.
   function verifiedOriginalTrack(c,original){
     if(!c||!original||c.associationBlocked||c.audioVerified!==true||original.audioProof?.audioKey!==c.audioKey||typeof original.rawText!=='string')return null;
     let identity='';try{const key=JSON.parse(original.sourceKey);if(Array.isArray(key)&&typeof key[0]==='string')identity=key[0]}catch{}
@@ -113,12 +114,9 @@
       try{
       if(t.rows)return t;
       if(t.key==='current'){if(consent.audioProof?.audioKey!==catalog.audioKey||consent.audioProof?.trackKey!=='current')throw fault('unavailable',role);const rows=M.clean(consent.raw),hash=await M.digest(JSON.stringify(rows));return {...t,rows,hash}}
-      // The player's already-received caption response may contain a proof-of-
-      // origin token unavailable on the advertised URL. Reuse it only when the
-      // hook's exact source identity uniquely matches the selected catalog item.
-      if(verifiedOriginalTrack(catalog,consent)?.key===t.key){
-        return {...t,rows:M.parseSite(consent.rawText,DualSub.parseCaptions),hash:await M.digest(consent.rawText)};
-      }
+      // MAIN owns the observed-response cache and verifies the exact current
+      // advertised URL binding. A coarse source identity is not enough to
+      // reuse consent.rawText: an advertised track can change under one key.
       const d=await pageRequest('smart-merge-fetch',{key:t.key},27000);if(!valid(epoch))throw Error('cancelled');
       if(!allowed(d))throw fault(d?.status||'track_unavailable',role);
       if(d.key!==t.key||typeof d.text!=='string')throw fault('track_format',role);
@@ -136,7 +134,7 @@
       if(!catalog.audioKey.startsWith('current:')){
         const live=await pageRequest('smart-merge-catalog',{fallback:consent.lang},2500);
         if(!valid(epoch))throw Error('cancelled');
-        if(!allowed(live)||live.audioKey!==catalog.audioKey||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||t.key==='current'&&!live.associationBlocked&&!live.tracks?.length||live.tracks?.some(x=>x.key===t.key))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
+        if(!allowed(live)||live.audioKey!==catalog.audioKey||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||t.key==='current'&&!live.associationBlocked&&!live.tracks?.length||live.tracks?.some(x=>x.key===t.key&&x.sourceIdentity===t.sourceIdentity))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
       }
     }
     async function run(epoch,initial,cacheAtStart){

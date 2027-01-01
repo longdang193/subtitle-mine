@@ -8,6 +8,7 @@ review_only='--review-only' in sys.argv
 native_only='--native-only' in sys.argv
 review_load_only='--review-load-only' in sys.argv
 source_priority_only='--source-priority-only' in sys.argv
+catalog_only='--catalog-only' in sys.argv
 review_case=os.environ.get('SM_REVIEW_CASE','both')
 build_dir=Path(os.environ.get('SM_TEST_BUILD',str(root/'build'/'chrome-mining')))
 html='''<!doctype html><meta charset=utf-8><style>body{background:#121212;color:white}video{width:600px;height:340px}#below{width:900px;max-width:100%}</style>
@@ -50,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailureAt&&nativeCalls.filter(x=>x.type==='smart_merge').length!==nativeFailureAt?'':nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'corrected',text:i.primary.replace('gelerent','gelernt')}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
     '''
     bg.write_text(stub+actual,encoding='utf-8');media=base/'fixture.mp4'
-    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];held_merge=[];held_native=[];held_catalog=[];hold_catalog=False;version=0;track_failure='';hold_merge=False;native_hold=False;native_fail=False
     with sync_playwright() as pw:
       ctx=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1280,'height':900})
       try:
@@ -82,6 +83,10 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));return
             if params.get('v')==['fixture15']:rows=long_review_fixture(params.get('kind')==['asr'])
             if params.get('v')==['fixture16']:rows=source_priority_fixture(params.get('kind')==['asr'])
+            if params.get('v')==['fixtureAuditRevision'] and params.get('revision')==['B']:
+              rows[-1]=(16000,17500,'New current original caption.')
+            if params.get('v')==['fixtureAuditDelayed'] and params.get('kind')==['asr'] and hold_catalog:
+              held_catalog.append((r,rows));return
             if params.get('v')==['fixture7']:
               stream=params.get('stream',['A'])[0];rows=[(1000,2000,'Original '+stream+' caption.' if params.get('kind')!=['asr'] else 'Supporting '+stream+' caption.')]
               if params.get('hold')==['1']:held_merge.append((r,rows));return
@@ -225,6 +230,35 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               mode.press('Home');worker.evaluate('durableMerge.clear()');page.wait_for_timeout(200)
         if review_only:
           review_regressions();assert not errors,errors;print('PASS focused Smart Merge review regressions');raise SystemExit(0)
+        def catalog_revision_regressions():
+          global hold_catalog
+          worker.evaluate("nativeDelay=2500;nativeFailure='';nativeFailureAt=0")
+          # Same active audio, vssId, language, name and index, but support track ID
+          # changes while one already-admitted native request is pending.
+          page.goto('https://www.youtube.com/watch?v=fixtureAuditIdentity');page.wait_for_selector('#subtitle-mine-bar')
+          page.evaluate("""()=>{window.catalogVersion='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[1].baseUrl+='&id='+catalogVersion;return r};fetch('/api/timedtext?v=fixtureAuditIdentity&lang=de&fmt=json3')}""")
+          page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.2);before=paid();mode.press('End')
+          for _ in range(120):
+            if paid()>before:break
+            page.wait_for_timeout(30)
+          assert paid()==before+1;page.evaluate("catalogVersion='B'");page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'",timeout=15000);assert paid()==before+1;assert 'gelerent' in line.inner_text()
+          # MAIN's full advertised binding permits a legitimate observed response
+          # without another network read, but revised primary must be reacquired.
+          worker.evaluate('nativeDelay=100');page.goto('https://www.youtube.com/watch?v=fixtureAuditRevision');page.wait_for_selector('#subtitle-mine-bar')
+          page.evaluate("""()=>{window.captionRevision='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[0].baseUrl+='&revision='+captionRevision;return r};fetch('/api/timedtext?v=fixtureAuditRevision&lang=de&fmt=json3&revision=A')}""")
+          page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(16.2);assert 'Frau Winterfeld' in line.inner_text();count=len(requests);mode.press('End');active();assert not any('revision=A' in u for u in requests[count:]);mode.press('Home');page.evaluate("captionRevision='B'");count=len(requests);mode.press('End');active();assert any('revision=B' in u for u in requests[count:]);assert 'New current original caption.' in line.inner_text()
+          # Direct supporting response captured under A completes after same-key
+          # B replaces the catalog. Never forward the stale bytes or send to AI.
+          page.goto('https://www.youtube.com/watch?v=fixtureAuditDelayed');page.wait_for_selector('#subtitle-mine-bar')
+          page.evaluate("""()=>{window.catalogVersion='A';const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks[1].baseUrl+='&id='+catalogVersion;return r};fetch('/api/timedtext?v=fixtureAuditDelayed&lang=de&fmt=json3')}""")
+          page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Captions ready')&&v.readyState>=3");seek(12.2);hold_catalog=True;before=paid();mode.press('End')
+          for _ in range(120):
+            if held_catalog:break
+            page.wait_for_timeout(30)
+          assert held_catalog and paid()==before;page.evaluate("catalogVersion='B'");hold_catalog=False;r,rows=held_catalog.pop();r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)));page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('support: track_unavailable')",timeout=15000);assert paid()==before;assert 'gelerent' in line.inner_text()
+          print('PASS same-key catalog identity change during AI, exact observed-response reuse versus revised primary, delayed direct response rejected before any paid send',flush=True)
+        if catalog_only:
+          catalog_revision_regressions();assert not errors,errors;raise SystemExit(0)
         seek(12.2);assert 'gelerent' in line.inner_text();assert mode.input_value()=='original' and paid()==0
         mode.select_option('merge');page.wait_for_timeout(300);assert mode.input_value()=='original' and paid()==0
         translation=page.get_by_role('combobox',name='Translation',exact=True);translation.press('Home');translation.press('ArrowDown');translation.press('ArrowDown');page.wait_for_function("document.querySelector('.sm-translation-text').textContent.includes('Loading site translation')");
@@ -320,6 +354,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         native_regressions()
         review_load_regressions()
         source_priority_regressions()
+        catalog_revision_regressions()
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
         print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, lexical insertion/deletion and signed facts review, local drift duplicate rejection, verified audio association, supported punctuation correction, durable reviewed cache on reload, real quota fallback and pending clear, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, exact observed-caption reuse, categorized empty/HTML/403 and native errors, successful-batch retry checkpoint, current fallback audio invalidation, zero unrequested native sends')
       finally:ctx.close()
