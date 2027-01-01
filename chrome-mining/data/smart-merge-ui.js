@@ -51,10 +51,30 @@
     const manual=progress.result.rows.filter(r=>eligible.has(r.id)&&!reviewed.has(r.id)&&r.review?.resolved).length;
     return {eligible,reviewed,manual,pending:eligible.size-reviewed.size-manual};
   }
-  function displayedCoverage(rows,coverage,start,end){
+  function buildCoverageIndex(rows,coverage){
+    const starts=[],ends=[],reviewedStarts=[],reviewedEnds=[];
+    for(const r of rows){if(!coverage.eligible.has(r.id))continue;
+      if(!Number.isFinite(r.start)||!Number.isFinite(r.end)||r.end<=r.start)return null;
+      starts.push(r.start);ends.push(r.end);
+      if(coverage.reviewed.has(r.id)){reviewedStarts.push(r.start);reviewedEnds.push(r.end)}
+    }
+    const sorted=values=>Float64Array.from(values).sort();
+    return {starts:sorted(starts),ends:sorted(ends),reviewedStarts:sorted(reviewedStarts),reviewedEnds:sorted(reviewedEnds)};
+  }
+  function timeBound(times,value,inclusive=false){
+    let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<value||inclusive&&times[mid]===value)lo=mid+1;else hi=mid}return lo;
+  }
+  function displayedCoverage(rows,coverage,start,end,index=null){
     if(!coverage||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return '';
     let total=0,done=0;
-    for(const r of rows){if(r.start>=end||r.end<=start||!coverage.eligible.has(r.id))continue;total++;if(coverage.reviewed.has(r.id))done++}
+    // Overlap count for any ordered or overlapping intervals is starts < end
+    // minus ends <= start. Two sorted arrays are enough; no full-track scans
+    // or per-display allocations on the playback path. Preserve the scan for
+    // a malformed interval, should an unexpected in-memory row reach here.
+    if(index){
+      total=timeBound(index.starts,end)-timeBound(index.ends,start,true);
+      done=timeBound(index.reviewedStarts,end)-timeBound(index.reviewedEnds,start,true);
+    }else for(const r of rows){if(r.start>=end||r.end<=start||!coverage.eligible.has(r.id))continue;total++;if(coverage.reviewed.has(r.id))done++}
     return total?`Current display: AI reviewed ${done}/${total} eligible source cues.`:'Current display: no source cues queued for AI review.';
   }
   const statuses={bridge_missing:'Enable or repair the AI Tools Chrome bridge.',stale_config:'AI Tools reloaded or its settings changed. Retry Smart Merge.',unavailable:'This player did not expose usable subtitle tracks.',track_unavailable:'YouTube did not return the selected track. Choose another track or upload an SRT/VTT.',track_timeout:'The subtitle download timed out. Retry or upload an SRT/VTT.',track_access:'YouTube refused access to the selected track. Use another track or upload.',track_empty:'YouTube did not load this track. In Original CC mode, select it in YouTube Subtitles/CC, then select Smart Merge again, or upload an SRT/VTT.',track_format:'YouTube returned a response that was not a supported timed caption track. Try an SRT/VTT upload.',track_too_large:'The selected track exceeds the safe subtitle size limit. Original captions retained.',empty_track:'The selected track returned no usable captions. Choose another track or upload.',unordered_track:'The uploaded subtitle timestamps are not in order. Check the file.',ambiguous_track:'Too many overlapping cues to align reliably. Original captions retained.',invalid_response:'AI returned an unusable response. Original captions retained.',busy:'AI Tools is busy. Retry Smart Merge.',not_running:'AI Tools receiver unavailable. Wait for startup/reload to finish or repair Chrome integration, then retry.',invalid_context:'Video or AI session changed. Retry Smart Merge.',provider_auth:'AI provider authorization failed. Check the configured API key or account.',provider_model:'AI provider could not find the configured model or endpoint.',provider_rejected:'AI provider rejected the request. Check model settings.',rate_limited:'AI provider rate limit reached. Retry later.',timeout:'AI request timed out. Retry Smart Merge.',response_too_large:'AI response was too large. Original captions retained.',provider_unavailable:'Check the configured AI Tools provider and connection.',provider_server_error:'The AI provider returned a server error. Retry later.',provider_error:'The AI provider returned an error. Check provider settings or try later.',provider_refused:'The AI provider declined the request. Original captions retained.',response_truncated:'The AI response exceeded its output limit. Retry later or use shorter subtitles.',empty_response:'The AI provider returned an empty response. Retry later.',invalid_json:'The AI returned malformed structured output. Retry later or choose another model.',merge_count_mismatch:'The AI returned an incomplete set of captions. Original captions retained.',invalid_merge:'The AI returned invalid caption decisions. Original captions retained.',invalid:'The AI bridge rejected the request format. Reload Chrome and AI Tools.',rejected:'The AI bridge rejected this request.',unauthorized:'The AI bridge did not authorize this request. Repair the Chrome bridge.',cancelled:'The video or request changed. Retry Smart Merge.',stale_progress:'Earlier AI review progress was cleared, exceeded the session limit, or no longer matches the subtitle source or AI settings. Select Smart Merge again.',runtime_disconnected:'Chrome extension context was reloaded. Refresh this video tab.'};
@@ -113,7 +133,7 @@
     function status(text,error=false){if(note.textContent!==text)note.textContent=text;note.classList.toggle('sm-error',error);note.classList.toggle('sm-warning',!error&&alignmentWarning(active));syncStatusVisibility()}
     function clearReview(){review.hidden=true;reviewChoices.replaceChildren();reviewEdit.value='';reviewStatus.textContent='';choice=''}
     function invalidate(text='Original captions. Select Smart Merge to start again.',preserve=false){
-      if(!mode||!consent){if(!preserve)lastChoice=null;return}if(preserve&&catalog)lastChoice={id:consent.id,sourceKey:consent.sourceKey,audioKey:catalog.audioKey,primary:primary.value,support:support.value,title:title.value,glossary:glossary.value,all:reviewAll.checked,uploads:new Map(uploads)};else lastChoice=null;checkpoint=null;retryIntent=retrySelection=null;stopRun();consent=null;firstAudioKey=null;catalog=null;active=null;uploads.clear();mode.value='original';box.hidden=true;row.hidden=preserve;change.hidden=reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;clearReview();restore();status(text);}
+      if(!mode||!consent){if(!preserve)lastChoice=null;return}if(preserve&&catalog)lastChoice={id:consent.id,sourceKey:consent.sourceKey,audioKey:catalog.audioKey,primary:primary.value,support:support.value,title:title.value,glossary:glossary.value,all:reviewAll.checked,uploads:new Map(uploads)};else lastChoice=null;checkpoint=null;retryIntent=retrySelection=null;stopRun();consent=null;firstAudioKey=null;catalog=null;active=null;lastCoverage=null;uploads.clear();mode.value='original';box.hidden=true;row.hidden=preserve;change.hidden=reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;clearReview();restore();status(text);}
     function pageRequest(type,extra={},timeout=15000){
       const requestId=nonce(),videoId=consent.id,currentSession=session;
       return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(requestId);reject(Error(type==='smart-merge-fetch'?'track_timeout':'unavailable'))},timeout);pending.set(requestId,{resolve,reject,timer,type,session:currentSession,videoId});window.postMessage({dualsub:type,requestId,videoId,session:currentSession,...extra},location.origin)});
@@ -190,7 +210,7 @@
       if(!valid(epoch)){invalidate('Playback context changed. Select Smart Merge again.');return}
       if(error?.message==='stale_progress'){const text=errorMessage(error,phase);invalidate(text,true);row.hidden=false;status(text,true);return}
       retryIntent=attempt.resumeToken;retrySelection=selectionIdentity();
-      endNative();active=null;restore();box.hidden=false;row.hidden=false;more.hidden=coverageNote.hidden=true;retry.hidden=false;status(errorMessage(error,phase),true);
+      endNative();active=null;lastCoverage=null;restore();box.hidden=false;row.hidden=false;more.hidden=coverageNote.hidden=true;retry.hidden=false;status(errorMessage(error,phase),true);
     }
     function scheduleSelectionChanged(){
       // A genuine user selection starts a different review; a no-op edit on
@@ -201,7 +221,7 @@
     }
     function schedule(initial=false,continuation=null){
       if(!consent)return;const s=getState(),at=Number.isFinite(s.captionTime)?s.captionTime:s.video?.currentTime,attempt={resumeToken:continuation};
-      retryIntent=retrySelection=null;stopRun();phase='catalog';const epoch=generation,cacheAtStart=cacheGeneration;active=null;clearReview();restore();row.hidden=false;box.hidden=false;change.hidden=true;reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;status('Preparing Smart Merge. Original captions remain active.');
+      retryIntent=retrySelection=null;stopRun();phase='catalog';const epoch=generation,cacheAtStart=cacheGeneration;active=null;lastCoverage=null;clearReview();restore();row.hidden=false;box.hidden=false;change.hidden=true;reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;status('Preparing Smart Merge. Original captions remain active.');
       runTimer=setTimeout(()=>{runTimer=null;run(epoch,initial,cacheAtStart,at,attempt).catch(error=>failed(error,epoch,attempt))},initial?0:250);
     }
     async function checkLive(epoch,left,right){
@@ -339,8 +359,10 @@
       if(!coverageNote)return;
       const c=active?.coverage,hidden=!c||!active.limited;if(coverageNote.hidden!==hidden)coverageNote.hidden=hidden;if(hidden){lastCoverage=null;return}
       const s=getState(),start=s.displayStart,end=s.displayEnd;
-      if(!force&&lastCoverage?.coverage===c&&lastCoverage.start===start&&lastCoverage.end===end)return;
-      lastCoverage={coverage:c,start,end};const text=displayedCoverage(active.rows,c,start,end);
+      const sameIndex=lastCoverage?.coverage===c&&lastCoverage.rows===active.rows;
+      if(!force&&sameIndex&&lastCoverage.start===start&&lastCoverage.end===end)return;
+      const index=sameIndex?lastCoverage.index:buildCoverageIndex(active.rows,c);
+      lastCoverage={coverage:c,rows:active.rows,start,end,index};const text=displayedCoverage(active.rows,c,start,end,index);
       if(coverageNote.textContent!==text)coverageNote.textContent=text;
     }
     function showActive(saved,cached){
@@ -348,7 +370,7 @@
       more.hidden=!canContinue;
       status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.single?' · single-track suggestions only; original words kept automatically':'')+(saved.lowConfidence?' · timing uncertain, only locally verified gaps filled':'')+alignmentStatus(saved,cached)+(c?(c.eligible.size?` · AI reviewed ${c.reviewed.size}/${c.eligible.size} eligible cues`:' · No eligible cues queued for AI review'):'')+(c?.manual?` · ${c.manual} optional manual decisions`:'')+(saved.limited?` · AI review cap reached; ${c?.pending??0} eligible cues pending`+(canContinue?' · continue only on request':' · progress cannot be resumed'): '')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:'')+(saved.legacy?' · earlier conservative result':'')+' · Switch to Original anytime.');updateCoverage(true);
     }
-    function activate(saved,cached){active=saved;saved.cachedReuse=cached;saved.selectionIdentity=selectionIdentity();install(M.materialize(saved.rows),saved.lang,saved.key);box.hidden=true;row.hidden=false;change.hidden=false;retry.hidden=true;showActive(saved,cached);updateReview()}
+    function activate(saved,cached){lastCoverage=null;active=saved;saved.cachedReuse=cached;saved.selectionIdentity=selectionIdentity();install(M.materialize(saved.rows),saved.lang,saved.key);box.hidden=true;row.hidden=false;change.hidden=false;retry.hidden=true;showActive(saved,cached);updateReview()}
     function updateReview(){if(!active)return;reviewButton.hidden=!active.rows.some(r=>r.review);if(!review.hidden)drawReview()}
     function drawReview(){
       const at=getState().captionTime;const matches=Number.isFinite(at)?active?.rows.filter(r=>r.start<=at+.001&&r.end>at+.001)||[]:[];
@@ -364,7 +386,7 @@
       const unique=new Set();for(const [label,text] of candidates){if(!text||unique.has(text))continue;unique.add(text);const button=el('button','sm-merge-candidate',label+': '+text);button.type='button';button.addEventListener('click',e=>{if(!e.isTrusted)return;choice=text;reviewEdit.value=text;for(const b of reviewChoices.children)b.setAttribute('aria-pressed',String(b===button))});reviewChoices.append(button)}
       reviewEdit.value=choice;reviewStatus.textContent=r.review.resolved?'Review choice saved for this cached result.':'';review.dataset.id=String(r.id);
     }
-    function decide(keep){if(!active)return;const r=active.rows.find(x=>String(x.id)===review.dataset.id);if(!r?.review)return;const text=keep?r.primary?.text||r.text:reviewEdit.value.trim();if(!text||!M.nativeText(text,4000))return;const growth=text.length-r.text.length;M.setRowText(r,text);r.review.resolved=true;active.characters+=growth;if(checkpoint?.result.rows===active.rows){checkpoint.chars+=growth;if(checkpoint.chars>checkpointLimit){checkpoint.chars=boundedReviewChars(checkpoint.result.rows);if(checkpoint.chars>checkpointLimit)checkpoint=null}}if(active.coverage&&active.coverage.eligible.has(r.id)&&!active.coverage.reviewed.has(r.id)){const c=active.coverage;const manual=active.rows.filter(x=>c.eligible.has(x.id)&&!c.reviewed.has(x.id)&&x.review?.resolved).length;c.manual=manual;c.pending=c.eligible.size-c.reviewed.size-manual}if(active.characters>2*1024*1024){cache.delete(active.key);active.notCached=true}else{let total=[...cache.values()].reduce((n,x)=>n+x.characters,0);while(total>2*1024*1024&&cache.size){const oldest=cache.keys().next().value;total-=cache.get(oldest).characters;cache.delete(oldest)}}install(M.materialize(active.rows),active.lang,active.key);updateReview();showActive(active,active.cachedReuse);persist(active)}
+    function decide(keep){if(!active)return;const r=active.rows.find(x=>String(x.id)===review.dataset.id);if(!r?.review)return;const text=keep?r.primary?.text||r.text:reviewEdit.value.trim();if(!text||!M.nativeText(text,4000))return;const growth=text.length-r.text.length,start=r.start,end=r.end;M.setRowText(r,text);if(r.start!==start||r.end!==end)lastCoverage=null;r.review.resolved=true;active.characters+=growth;if(checkpoint?.result.rows===active.rows){checkpoint.chars+=growth;if(checkpoint.chars>checkpointLimit){checkpoint.chars=boundedReviewChars(checkpoint.result.rows);if(checkpoint.chars>checkpointLimit)checkpoint=null}}if(active.coverage&&active.coverage.eligible.has(r.id)&&!active.coverage.reviewed.has(r.id)){const c=active.coverage;const manual=active.rows.filter(x=>c.eligible.has(x.id)&&!c.reviewed.has(x.id)&&x.review?.resolved).length;c.manual=manual;c.pending=c.eligible.size-c.reviewed.size-manual}if(active.characters>2*1024*1024){cache.delete(active.key);active.notCached=true}else{let total=[...cache.values()].reduce((n,x)=>n+x.characters,0);while(total>2*1024*1024&&cache.size){const oldest=cache.keys().next().value;total-=cache.get(oldest).characters;cache.delete(oldest)}}install(M.materialize(active.rows),active.lang,active.key);updateReview();showActive(active,active.cachedReuse);persist(active)}
     function build(){
       const controls=select('CC mode',[['original','Original'],['merge','Smart Merge (AI sends text)']]);mode=controls.select;mode.title='Smart Merge sends selected subtitle text and current-video context to your existing configured AI provider. It may incur charges.';
       box=el('div','sm-merge-config');box.id='subtitle-mine-merge-config';box.hidden=true;row=el('div','sm-merge-status');row.hidden=true;note=el('span','sm-merge-note');note.setAttribute('role','status');change=el('button','','Change');change.type='button';change.title='Change Smart Merge tracks and show review details';change.setAttribute('aria-controls',box.id);change.setAttribute('aria-expanded','false');const modeControl=el('div','sm-merge-mode-controls');modeControl.append(controls.wrap,change);reviewButton=el('button','','Compare current caption');reviewButton.type='button';reviewButton.title='Optional: compare a caption with an alternative. Original is kept automatically.';retry=el('button','','Retry');more=el('button','','Review more (AI)');more.type='button';more.title='Review up to 64 additional unreviewed subtitle batches. May incur API charges.';coverageNote=el('small','sm-merge-coverage');change.hidden=reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;dismissStatus=el('button','sm-merge-dismiss','Hide status');dismissStatus.type='button';dismissStatus.title='Hide this completed warning; open Change to see details again';dismissStatus.hidden=true;row.append(note,dismissStatus,retry,more,coverageNote);
@@ -386,5 +408,5 @@
     }
     return {build,invalidate,updateCoverage};
   }
-  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks,pendingBatches,coverageInfo,displayedCoverage,matchesCheckpoint,collapseStatus,canDismissStatus,alignmentStatus,boundedReviewChars};
+  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks,pendingBatches,coverageInfo,buildCoverageIndex,displayedCoverage,matchesCheckpoint,collapseStatus,canDismissStatus,alignmentStatus,boundedReviewChars};
 })();

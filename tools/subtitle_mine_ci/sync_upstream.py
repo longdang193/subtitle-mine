@@ -19,6 +19,7 @@ CI_DISCOVERY_SECONDS = 300
 CI_TIMEOUT_SECONDS = 3600
 POLL_SECONDS = 20
 CI_WORKFLOW = "subtitle-mine-build.yml"
+REQUIRED_JOBS = frozenset({"build", "chrome-mining"})
 PROTECTED_PATHS = (".github/workflows", ".github/actions", "tools/subtitle_mine_ci")
 
 
@@ -101,16 +102,20 @@ def wait_for_ci(repository: str, branch: str, sha: str) -> int:
         if run.get("status") == "completed":
             if run.get("conclusion") != "success":
                 raise SyncError(f"Candidate CI concluded {run.get('conclusion')!r}; main was not changed")
-            # A skipped job can leave a workflow green. Require the exact,
-            # completed Android build/test job, not just workflow success.
-            jobs = json.loads(command("gh", "api", f"{endpoint}/runs/{run_id}/jobs"))
-            if jobs.get("total_count") != 1 or len(jobs.get("jobs", [])) != 1:
+            # A skipped job can leave the workflow green. Require both the
+            # Android build/test and Chrome extension regression jobs for
+            # the exact candidate, not merely workflow success.
+            response = json.loads(command("gh", "api", f"{endpoint}/runs/{run_id}/jobs"))
+            jobs = response.get("jobs", [])
+            if (response.get("total_count") != len(REQUIRED_JOBS)
+                    or len(jobs) != len(REQUIRED_JOBS)
+                    or {job.get("name") for job in jobs} != REQUIRED_JOBS):
                 raise SyncError("Unexpected candidate CI job set")
-            job = jobs["jobs"][0]
-            if (job.get("name"), job.get("status"), job.get("conclusion"), job.get("head_sha")) != (
-                "build", "completed", "success", sha
-            ):
-                raise SyncError("Required Android build job did not pass for the exact candidate")
+            for job in jobs:
+                if (job.get("status"), job.get("conclusion"), job.get("head_sha")) != (
+                    "completed", "success", sha
+                ):
+                    raise SyncError(f"Required {job.get('name')} job did not pass for the exact candidate")
             return run_id
         if time.monotonic() >= deadline:
             # This exact run belongs to our candidate. Stop consuming runner

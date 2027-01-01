@@ -47,15 +47,27 @@ elif args[:3] == ["api", "--method", "GET"]:
     print(json.dumps({"workflow_runs": [run]}))
 elif args[0] == "api" and args[1].endswith("/runs/7/jobs"):
     run = json.loads(state_path.read_text())
-    job = {"name": "build", "status": "completed", "conclusion": "success", "head_sha": run["head_sha"]}
+    jobs = [{"name": name, "status": "completed", "conclusion": "success", "head_sha": run["head_sha"]}
+            for name in ("build", "chrome-mining")]
     if mode == "skipped-job":
-        job["conclusion"] = "skipped"
+        jobs[0]["conclusion"] = "skipped"
     if mode == "wrong-job-sha":
-        job["head_sha"] = "0" * 40
+        jobs[0]["head_sha"] = "0" * 40
+    if mode == "skipped-chrome":
+        jobs[1]["conclusion"] = "skipped"
+    if mode == "wrong-chrome-sha":
+        jobs[1]["head_sha"] = "0" * 40
+    if mode == "failed-chrome":
+        jobs[1]["conclusion"] = "failure"
     if mode == "missing-job":
-        print(json.dumps({"total_count": 0, "jobs": []}))
-    else:
-        print(json.dumps({"total_count": 1, "jobs": [job]}))
+        jobs = []
+    if mode == "missing-chrome":
+        jobs = jobs[:1]
+    if mode == "duplicate-job":
+        jobs[1]["name"] = "build"
+    if mode == "unexpected-job":
+        jobs[1]["name"] = "unexpected"
+    print(json.dumps({"total_count": len(jobs), "jobs": jobs}))
 elif args[0] == "api" and args[1].endswith("/runs/7"):
     run = json.loads(state_path.read_text())
     if mode == "wrong-sha":
@@ -239,7 +251,7 @@ class SyncTests(unittest.TestCase):
                 assert not fixture.candidate_refs()
 
     def test_ci_failure_or_mismatch_never_promotes(self) -> None:
-        for mode in ("failure", "wrong-sha", "dispatch-error", "skipped-job", "wrong-job-sha", "missing-job"):
+        for mode in ("failure", "wrong-sha", "dispatch-error", "skipped-job", "wrong-job-sha", "missing-job", "missing-chrome", "skipped-chrome", "wrong-chrome-sha", "failed-chrome", "duplicate-job", "unexpected-job"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
                 fixture = SyncFixture(Path(temp))
                 fixture.upstream_change()

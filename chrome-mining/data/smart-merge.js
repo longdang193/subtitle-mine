@@ -99,12 +99,12 @@
     const normalized=norm(text),tokens=normalized.split(' ').filter(Boolean),words=new Map(),grams=new Map(),padded=' '+normalized+' ';
     for(const word of tokens)words.set(word,(words.get(word)||0)+1);
     for(let i=0;i<padded.length-1;i++){const gram=padded.slice(i,i+2);grams.set(gram,(grams.get(gram)||0)+1)}
-    return {normalized,tokens,words,grams,chars:padded.length-1};
+    return {normalized,wordCount:tokens.length,words,grams,chars:padded.length-1};
   }
   function sequenceSimilarity(x,y){
     if(!x.normalized||!y.normalized)return 0;if(x.normalized===y.normalized)return 1;
     const intersection=(a,b)=>{if(a.size>b.size)[a,b]=[b,a];let n=0;for(const [k,v] of a)n+=Math.min(v,b.get(k)||0);return n};
-    return .72*(2*intersection(x.grams,y.grams)/(x.chars+y.chars))+.28*(2*intersection(x.words,y.words)/(x.tokens.length+y.tokens.length));
+    return .72*(2*intersection(x.grams,y.grams)/(x.chars+y.chars))+.28*(2*intersection(x.words,y.words)/(x.wordCount+y.wordCount));
   }
   const continuation=(a,b)=>b.start-a.end<=1.5&&(/[,;:]\s*$/u.test(a.text)||(!/[.!?]\s*$/u.test(a.text)&&/^\p{Ll}/u.test(b.text.trim())));
   const tokenList=text=>norm(text).split(' ').filter(Boolean);
@@ -139,11 +139,13 @@
   }
   function sequenceGroups(rows,limits){
     const groups=[];let chars=0;
-    for(let i=0;i<rows.length;i++){const group=[];let text='';for(let n=1;n<=Math.min(sequenceLimits.group,rows.length-i);n++){
-      const last=rows[i+n-1];if(n>1&&(last.start-rows[i+n-2].end>1.5||rollingBoundary(rows[i+n-2],last)))break;
+    const joins=new Array(rows.length);
+    function canJoin(i){if(joins[i]===undefined)joins[i]=rows[i].start-rows[i-1].end<=1.5&&!rollingBoundary(rows[i-1],rows[i]);return joins[i]}
+    for(let i=0;i<rows.length;i++){const group=[];let text='',end=-Infinity;for(let n=1;n<=Math.min(sequenceLimits.group,rows.length-i);n++){
+      const last=rows[i+n-1];if(n>1&&!canJoin(i+n-1))break;
       text+=(n>1?' ':'')+last.text;if(text.length>1200||!nativeText(text,1200))break;
       chars+=text.length;if(chars>limits)return null;
-      const end=Math.max(...rows.slice(i,i+n).map(r=>r.end));group.push({start:rows[i].start,end,mid:(rows[i].start+end)/2,text,f:sequenceFeatures(text)});
+      end=Math.max(end,last.end);group.push({start:rows[i].start,end,mid:(rows[i].start+end)/2,text,f:sequenceFeatures(text)});
     }groups.push(group)}return {groups,chars};
   }
   // Two copies of a repeated phrase are not forced anchors. Discard all
@@ -156,13 +158,13 @@
     for(let k=pairs.length-1;k>=0;k--){suffix[k]=Number.isFinite(next)?next:b.length;next=Math.min(next,pairs[k].j)}
     let prev=-1;return pairs.filter((pair,k)=>{const ordered=pair.j>prev&&pair.j<suffix[k];prev=Math.max(prev,pair.j);return ordered});
   }
-  function sequenceGroupCompatible(rows,groups,start,count,other,score){
+  function sequenceGroupCompatible(groups,continues,start,count,other,otherCount,scoreAt,score,primary){
     if(count===1)return true;let best=0;
-    for(let k=0;k<count;k++){const one=groups[start+k][0];if(!one)return false;const similarity=sequenceSimilarity(one.f,other.f);best=Math.max(best,similarity);
+    for(let k=0;k<count;k++){if(!groups[start+k][0])return false;const similarity=primary?scoreAt(start+k,other,1,otherCount):scoreAt(other,start+k,otherCount,1);best=Math.max(best,similarity);
       // A wholly unrelated completed cue cannot be smuggled into a longer
       // matching group. A short unfinished fragment may be joined, but exact
       // lexical admission is a separate, much stricter gate below.
-      if(similarity<.18&&!((k>0&&continuation(rows[start+k-1],rows[start+k]))||(k+1<count&&continuation(rows[start+k],rows[start+k+1]))))return false;
+      if(similarity<.18&&!((k>0&&continues[start+k-1])||(k+1<count&&continues[start+k])))return false;
     }
     return !(best>=.92&&score<best-.03);
   }
@@ -181,16 +183,31 @@
     const xf=sequenceGroups(x,sequenceLimits.featureChars);if(!xf)return null;
     const yf=sequenceGroups(y,sequenceLimits.featureChars-xf.chars);if(!yf)return null;
     const X=xf.groups,Y=yf.groups;for(const z of bands){z.cost=new Float64Array(z.hi-z.lo+1).fill(Infinity);z.prev=new Uint8Array(z.cost.length)}
+    const xc=x.map((r,i)=>i+1<n&&continuation(r,x[i+1])),yc=y.map((r,j)=>j+1<m&&continuation(r,y[j+1]));
+    // Reuse scores between candidate groups and component checks. Only the
+    // current DP row and at most two lookahead rows can be referenced. Keep
+    // a three-row bounded cache; out-of-band component checks still run
+    // exactly as before. Float64 preserves the original arithmetic/ties.
+    const groupLimit=sequenceLimits.group,scoreStride=groupLimit*groupLimit,scores=new Array(groupLimit);
+    function scoreAt(i,j,k,l){
+      const u=X[i][k-1],v=Y[j][l-1],z=bands[i];
+      if(j<z.lo||j>z.hi)return sequenceSimilarity(u.f,v.f);
+      const slot=i%groupLimit,width=z.hi-z.lo+1;
+      let cached=scores[slot];if(cached?.i!==i){cached={i,values:new Float64Array(width*scoreStride).fill(NaN)};scores[slot]=cached}
+      const at=(j-z.lo)*scoreStride+(k-1)*groupLimit+l-1,previous=cached.values[at];
+      if(!Number.isNaN(previous))return previous;
+      const score=sequenceSimilarity(u.f,v.f);cached.values[at]=score;return score;
+    }
     const set=(i,j,c,code)=>{const z=bands[i],k=j-z.lo;if(j<z.lo||j>z.hi||c>=z.cost[k]-1e-8)return;z.cost[k]=c;z.prev[k]=code};
     set(0,0,0,0);
     for(let i=0;i<=n;i++){const z=bands[i];for(let j=z.lo;j<=z.hi;j++){
       const value=z.cost[j-z.lo];if(!Number.isFinite(value))continue;
       if(i<n)set(i+1,j,value+1,1);
-      if(j<m)set(i,j+1,value+(j+1<m&&continuation(y[j],y[j+1])?1.65:1),2);
+      if(j<m)set(i,j+1,value+(yc[j]?1.65:1),2);
       if(i===n||j===m||Math.abs(x[i].start-y[j].start-offset)>12)continue;
       for(let k=1;k<=X[i].length;k++)for(let l=1;l<=Y[j].length;l++){
         const u=X[i][k-1],v=Y[j][l-1],distance=Math.abs(u.mid-v.mid-offset);if(distance>8||Math.abs(u.start-v.start-offset)>9)continue;
-        const score=sequenceSimilarity(u.f,v.f);if(score<.32||!sequenceGroupCompatible(x,X,i,k,v,score)||!sequenceGroupCompatible(y,Y,j,l,u,score))continue;
+        const score=scoreAt(i,j,k,l);if(score<.32||!sequenceGroupCompatible(X,xc,i,k,j,l,scoreAt,score,true)||!sequenceGroupCompatible(Y,yc,j,l,i,k,scoreAt,score,false))continue;
         const cost=(1-score)*(k+l)*1.5+.18*(k+l-2)+.045*distance;if(cost<k+l-.04)set(i+k,j+l,value+cost,10+k*4+l);
       }
     }}
@@ -446,8 +463,18 @@
     return true;
   }
   function sameSequenceText(pair){return !!(pair?.k&&pair.l&&identity(pair.primary)===identity(pair.support))}
-  function sequenceCompeting(a,b,pair,budget){
-    const source=sequenceFeatures(pair.primary),other=sequenceFeatures(pair.support),p=a[pair.i],q=b[pair.j],limit=Math.max(.42,pair.score-.045);
+  function competitionFeatures(){
+    const cache=new Map();let chars=0;
+    return text=>{
+      let value=cache.get(text);if(value)return value;
+      value=sequenceFeatures(text);
+      // Local FIFO only. No raw tracks or features survive this plan.
+      while(cache.size&&(cache.size>=128||chars+text.length>32768)){const first=cache.keys().next().value;chars-=first.length;cache.delete(first)}
+      cache.set(text,value);chars+=text.length;return value;
+    };
+  }
+  function sequenceCompeting(a,b,pair,budget,features){
+    const source=features(pair.primary),other=features(pair.support),p=a[pair.i],q=b[pair.j],limit=Math.max(.42,pair.score-.045);
     function near(rows,at,count,target,clock){
       const left=sequenceRange(rows,clock-8),right=sequenceRange(rows,clock+8,true);
       if(right-left>48)return true;
@@ -458,7 +485,11 @@
         // competing utterance. Do not ignore entirely different nearby cues.
         if(j<at+count&&j+l>at)continue;
         if(--budget.remaining<0)return true;
-        if(sequenceSimilarity(target,sequenceFeatures(text))>=limit&&Math.abs(rows[j].start-clock)<=Math.abs(rows[at].start-clock)+2.5)return true;
+        // Preserve the same budget consumption even for a rejected time
+        // candidate, but avoid normalization/gram construction when timing
+        // alone already rules out a competing utterance.
+        if(Math.abs(rows[j].start-clock)>Math.abs(rows[at].start-clock)+2.5)continue;
+        if(sequenceSimilarity(target,features(text))>=limit)return true;
       }}return false;
     }
     return near(b,pair.j,pair.l,source,p.start)||near(a,pair.i,pair.k,other,q.start);
@@ -542,7 +573,7 @@
     return notes;
   }
   function overlaySequence(a,b,rows,language){
-    const sequence=sequenceAlignment(a,b),conflicts=['de','en'].includes(language)?[nearbyIndex(a),nearbyIndex(b)]:null,used=new Set(),covered=new Set(),unmatchedSupport=new Set(),competitionBudget={remaining:30000};
+    const sequence=sequenceAlignment(a,b),conflicts=['de','en'].includes(language)?[nearbyIndex(a),nearbyIndex(b)]:null,used=new Set(),covered=new Set(),unmatchedSupport=new Set(),competitionBudget={remaining:30000},features=competitionFeatures();
     let notesRemaining=64*1024; // optional only; checkpoint has its own total bound
     function attachNotes(row,pair){
       if(!notesRemaining)return;const notes=nearbySourceNotes(a,b,pair,row.evidence),size=notes.reduce((n,t)=>n+t.length,0);
@@ -567,7 +598,7 @@
         continue; // existing strict name/near-touch proof
       }
       clear(row);
-      if(!equivalent(pair.primary,pair.support)&&sequenceCompeting(a,b,pair,competitionBudget))continue;
+      if(!equivalent(pair.primary,pair.support)&&sequenceCompeting(a,b,pair,competitionBudget,features))continue;
       row.support=pair.support;row.reason='sequence';
       const admitted=conflicts&&sequenceEvidence(a,b,sequence.pairs,i,pair,language,conflicts);if(admitted){row.evidence=admitted.evidence;attachNotes(row,pair);if(admitted.supportRow){row.supportRow=admitted.supportRow;row.reason='source-expansion'}}
     }
