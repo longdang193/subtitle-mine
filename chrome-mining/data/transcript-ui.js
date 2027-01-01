@@ -117,7 +117,7 @@
       if(drag&&(!valid(drag.cue)||sourceChanged))drag=null;
       if(drag)return;
       if(sourceChanged||translationsChanged&&query){
-        const translated=showTranslation?peek.reader():()=>'';
+        const translated=showTranslation?peek.reader({scan:true}):()=>'';
         // Search all available rows; construct DOM only for the current page.
         results=query?rows.filter(c=>c.text.toLocaleLowerCase().includes(query)||
           (c.sentence!==c.text&&c.sentence.toLocaleLowerCase().includes(query))||

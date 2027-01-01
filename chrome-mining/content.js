@@ -2,13 +2,13 @@
   let videoId=null, playerVideo=null, panel=null, line=null, status=null, title=null, previous=null, replay=null, next=null;
   let cues=[], language='', active=-1, drag=null, busy=false, requestGeneration=0, ccAttempt=0, queued=false;
   let sourceTrackKey='', streamRevision=0, transcriptEpoch=0;
-  let history=null,historyRows=[],windowStart=-1;
+  let history=null,historyRows=[],windowStart=-1,renderedSource=null;
   const sentencePanel=SubtitleMineListening.createPanel();
   let transcript=null;
   const listening=SubtitleMineListening.create(), listeningKey='subtitleMineListening';
   let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null, listeningDisconnected=false;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
-  let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
+  let observedPlayer=null, adObserver=null, boundaryTimer=null, boundarySchedule=null, adWasShowing=false;
   let replayRequest=null,replayHint=null;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
@@ -249,37 +249,72 @@
       target.append(span);
     }
   }
+  function updateSourceSelection(target,cue){
+    for(const word of target.querySelectorAll('.sm-word')){
+      const picked=!!selection&&selection.sentence===cue.sentence&&cue.offset+ +word.dataset.from<selection.end&&cue.offset+ +word.dataset.to>selection.start;
+      if(word.classList.contains('sm-picked')!==picked)word.classList.toggle('sm-picked',picked);
+    }
+  }
   function draw(ad){
     if(!line)return;
-    const cue=cues[active];line.replaceChildren();history.replaceChildren();historyRows=[];
-    if(!cue||cue.nativeOnly){history.hidden=true;line.textContent=cue?.nativeOnly?'Overlapping captions: use the native player captions.':idleText(ad);return}
-    for(let i=visibleStart();i<active;i++){
-      const prior=cues[i],chunk=node('div','sm-sentence-chunk'),source=node('div','sm-sentence-line');
-      drawSource(source,prior,i);
-      const row=node('div','sm-sentence-translation'),body=node('span','sm-sentence-translation-text'),origin=node('span','sm-translation-origin');
-      row.setAttribute('aria-label','Earlier subtitle translation');row.hidden=true;
-      row.append(body,origin);chunk.append(source,row);history.append(chunk);
-      historyRows.push({cue:prior,row,body,origin});
+    const cue=cues[active];
+    if(!cue||cue.nativeOnly){
+      history.replaceChildren();historyRows=[];history.hidden=true;renderedSource=null;
+      line.textContent=cue?.nativeOnly?'Overlapping captions: use the native player captions.':idleText(ad);return;
     }
-    history.hidden=!historyRows.length;
-    drawSource(line,cue,active);
+    const sameSource=(item,source,index)=>item?.cue===source&&item.index===index&&item.lang===language;
+    const nextRows=[];
+    for(let i=visibleStart();i<active;i++){
+      const prior=cues[i];let item=historyRows.find(r=>sameSource(r,prior,i));
+      if(!item){
+        const chunk=node('div','sm-sentence-chunk'),source=node('div','sm-sentence-line');
+        // The formerly active words already carry the correct offsets and
+        // cue index. Move them into history rather than segmenting/rendering
+        // the same caption again. The active translation has its own row.
+        if(sameSource(renderedSource,prior,i)){
+          source.append(...line.childNodes);renderedSource=null;
+        }else drawSource(source,prior,i);
+        const row=node('div','sm-sentence-translation'),body=node('span','sm-sentence-translation-text'),origin=node('span','sm-translation-origin');
+        row.setAttribute('aria-label','Earlier subtitle translation');row.hidden=true;
+        row.append(body,origin);chunk.append(source,row);
+        item={cue:prior,index:i,lang:language,chunk,source,row,body,origin};
+      }
+      updateSourceSelection(item.source,prior);nextRows.push(item);
+    }
+    for(const item of historyRows)if(!nextRows.includes(item))item.chunk.remove();
+    let cursor=history.firstElementChild;
+    for(const item of nextRows){if(item.chunk!==cursor)history.insertBefore(item.chunk,cursor);cursor=item.chunk.nextElementSibling}
+    historyRows=nextRows;
+    if(history.hidden!==!historyRows.length)history.hidden=!historyRows.length;
+    if(!sameSource(renderedSource,cue,active)){
+      line.replaceChildren();drawSource(line,cue,active);renderedSource={cue,index:active,lang:language};
+    }else updateSourceSelection(line,cue);
   }
   function cancelBoundary(){
     if(boundaryTimer!==null){clearTimeout(boundaryTimer);boundaryTimer=null}
+    boundarySchedule=null;
   }
   function scheduleBoundary(index,playing,time,listeningDeadline){
-    cancelBoundary();
-    if(playerVideo.paused||playerVideo.seeking||playerVideo.readyState<3||playerVideo.playbackRate<=0)return;
+    const rate=playerVideo.playbackRate;
+    if(playerVideo.paused||playerVideo.seeking||playerVideo.readyState<3||rate<=0){cancelBoundary();return}
     const captionBoundary=playing>=0?Math.min(cues[playing].end,cues[index+1]?.start??Infinity):cues[index+1]?.start;
     const boundary=Math.min(captionBoundary??Infinity,listeningDeadline??Infinity);
-    if(!Number.isFinite(boundary)||boundary<=time)return;
-    const delay=(boundary-time)*1000/playerVideo.playbackRate;
-    // timeupdate resynchronizes the clock. There is no polling during silence,
-    // a paused video or playback stalled before this deadline.
-    if(delay<=1000)boundaryTimer=setTimeout(()=>{
-      boundaryTimer=null;
-      refresh(false);
-    },Math.max(1,delay+(boundary===listeningDeadline?2:10)));
+    if(!Number.isFinite(boundary)||boundary<=time){cancelBoundary();return}
+    const delay=(boundary-time)*1000/rate;
+    // timeupdate resynchronizes the clock. Small clock jitter does not require
+    // repeatedly destroying the same timer; a stall, seek, rate change or a
+    // different deadline still replaces/cancels it immediately.
+    if(delay>1000){cancelBoundary();return}
+    const listening=boundary===listeningDeadline,wait=Math.max(1,delay+(listening?2:10)),due=performance.now()+wait;
+    // Listening's 2 ms deadline padding is smaller than the general jitter
+    // budget. Never keep a timer more than 1 ms early, or it could fire before
+    // the boundary and remain unarmed until the next media clock event.
+    if(boundaryTimer!==null&&boundarySchedule?.boundary===boundary&&boundarySchedule.rate===rate&&
+      boundarySchedule.listening===listening&&boundarySchedule.due>=due-1&&boundarySchedule.due<=due+6)return;
+    cancelBoundary();boundarySchedule={boundary,rate,listening,due};
+    boundaryTimer=setTimeout(()=>{
+      boundaryTimer=null;boundarySchedule=null;refresh(false);
+    },wait);
   }
   function awaitingReplay(valid,time,event){
     const request=replayRequest;
