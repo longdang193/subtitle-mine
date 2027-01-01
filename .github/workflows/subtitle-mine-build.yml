@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   chrome-mining:
-    if: github.repository == 'longdang193/subtitle-mine' && github.event_name == 'pull_request'
+    if: github.repository == 'longdang193/subtitle-mine' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'upstream-sync-candidate/')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
