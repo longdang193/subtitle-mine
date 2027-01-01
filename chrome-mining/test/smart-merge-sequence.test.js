@@ -80,3 +80,45 @@ test('multi-cue neighboring expansion words remain original across consecutive s
  const shortPartial=base.filter((_,i)=>i!==3).map((r,i)=>i===3?{...r,text:'da.'}:r),shortSupport=shortPartial.map((r,i)=>i===2?{...r,text:target+' gleich da.'}:r);assert.equal(applyExact(shortPartial,shortSupport,target).target.text,target+' gleich da.');
  for(const p of [separate,different,distant]){const s=p.map((r,i)=>i===2?{...r,text:full}:r);const result=applyExact(p,s,target);assert.equal(result.target.text,full,JSON.stringify(p.slice(3,5)));}
 });
+
+
+test('verified sequence review includes balanced immediate source dialogue and objective cue coverage',()=>{
+ // User-reported conflicting strings/timing; all surrounding dialogue below
+ // is synthetic. The primary next cue starts 10.7s later, while the other
+ // source has two separate cues ending before it resumes.
+ const target='Mein Lieblingsmesser.',support='Ah, Nudeln, mein Lieblingsessen.';
+ const a=[row(1249,1250,'Wir warten schon auf dich.'),row(1255,1256,'Ich komme gleich.'),row(1258.17,1259.19,'Hast du deine Tasche?'),row(1260.37,1261.45,target),row(1272.15,1273.35,'Das ist sehr überraschend.'),row(1273.91,1274.69,'Komm doch her!'),row(1276.4,1277.4,'Alles in Ordnung.'),row(1280,1281,'Wir sehen uns morgen.')];
+ const b=[a[0],a[1],row(1258.605,1260.105,'Hast du deine Tasche?'),row(1260.105,1263.505,support),row(1268.505,1269.905,'Da ist ja jemand!'),row(1269.905,1270.805,'Moment mal.'),row(1272.1,1273.3,'Das finde ich merkwürdig.'),row(1274,1274.7,'Oh, hallo!'),a[6],a[7]];
+ const plan=M.plan(a,b,{verified:true,language:'de'}),r=plan.rows.find(x=>x.primary?.text===target),all=M.batches(plan.rows),batch=all.find(items=>items.some(x=>x.id===r.id));
+ assert.ok(batch);assert.equal(r.support,support);assert.ok(r.evidence);assert.equal(r.evidence.before,'Hast du deine Tasche?');assert.equal(r.evidence.after,'Alles in Ordnung.');assert.equal(r.evidence.notes.length,2);
+ const context=M.batchContext('Video title: Fictional',plan.rows,batch);assert.ok(context.corroborated.has(r.id));assert.match(context.context,/Separate next cues \(start offsets from candidate end\): primary \+10\.7s \["Das ist sehr überraschend\.","Komm doch her!"\]; support \+5s \["Da ist ja jemand!","Moment mal\."\]\. 2 shown support cues end before the other track's next cue\./);
+ assert.match(context.context,/Separate previous cues \(oldest first\): primary \["Ich komme gleich\."\]; support \["Ich komme gleich\."\]/);
+ assert.ok(context.context.indexOf('Agreed nearby item '+r.id)<context.context.indexOf('Nearby source item '+r.id));assert.ok(M.validNative({type:'smart_merge',fingerprint:'a'.repeat(32),language:'de',context:context.context,items:batch}));
+ const stripped=plan.rows.map(r=>({...r,...(r.evidence?{evidence:{before:r.evidence.before,after:r.evidence.after}}:{})}));assert.deepEqual(M.batches(stripped),all);
+ assert.ok(M.apply(plan.rows,batch.map(x=>({id:x.id,decision:x.id===r.id?'support':'primary',text:x.id===r.id?x.support:x.primary})),batch,context.corroborated,'de'));assert.equal(r.text,support);
+ const saved=C.encode({key:'0'.repeat(64),fingerprint:'1'.repeat(32),lang:'de',rows:plan.rows,limited:false});assert.ok(saved);assert.equal(JSON.stringify(saved).includes('Separate next cues'),false);assert.equal(JSON.stringify(saved).includes('"notes"'),false);
+ const unverified=M.plan(a,b,{verified:false,language:'de'}),u=unverified.rows.find(x=>x.primary?.text===target);assert.equal(u.evidence,undefined);
+ const facts=M.plan(a,b.map((r,i)=>i===3?{...r,text:'Ah, fünf Nudeln, mein Lieblingsessen.'}:r),{verified:true,language:'de'}),fact=facts.rows.find(x=>x.primary?.text===target);assert.equal(fact.evidence,undefined);
+});
+test('optional source notes never displace required corroboration or change combined request caps',()=>{
+ const evidence=(id)=>({before:`Agreed before item ${id}.`,after:`Agreed after item ${id}.`,notes:['x'.repeat(200),'y'.repeat(120)]});
+ const rows=[{id:0,evidence:evidence(0)},{id:1,evidence:evidence(1)}],bare=rows.map(r=>({id:r.id,evidence:{before:r.evidence.before,after:r.evidence.after}}));
+ const simple=rows.map(r=>({id:r.id,primary:'Original.',support:'Alternative.'})),large=rows.map(r=>({id:r.id,primary:'a'.repeat(1200),support:'b'.repeat(1200)}));
+ for(const [base,batch] of [['x'.repeat(620),simple],['x'.repeat(440),large],['x'.repeat(995),simple],['',simple]]){
+  const required=M.batchContext(base,bare,batch),rich=M.batchContext(base,rows,batch);assert.deepEqual([...rich.corroborated],[...required.corroborated]);assert.ok(rich.context.startsWith(required.context));assert.ok(rich.context.length<=1000);assert.ok(rich.context.length+batch.reduce((n,r)=>n+r.primary.length+r.support.length,0)<=6000);
+  assert.ok(M.validNative({type:'smart_merge',fingerprint:'a'.repeat(32),language:'de',context:rich.context,items:batch}));
+  if(!required.corroborated.size)assert.equal(rich.context,required.context);
+ }
+ const open=M.batchContext('',rows,simple);assert.match(open.context,/Nearby source item 0/);assert.match(open.context,/Nearby source item 1/);
+});
+
+
+test('optional context is pruned first to preserve the existing review checkpoint budget',()=>{
+ require('../data/smart-merge-ui.js');const U=SubtitleMineSmartMergeUI;
+ const rows=[0,1,2].map(id=>({id,primary:{text:'Original.'},support:'Alternative.',text:'Original.',evidence:{before:'Known before.',after:'Known after.',notes:['x'.repeat(100)]}}));
+ const mandatory=rows.map(r=>({...r,evidence:{before:r.evidence.before,after:r.evidence.after}})),baseline=U.boundedReviewChars(mandatory);
+ assert.equal(U.boundedReviewChars(rows,baseline+200),baseline+200);assert.equal(rows.filter(r=>r.evidence.notes).length,2);
+ assert.equal(U.boundedReviewChars(rows,baseline),baseline);assert.equal(rows.filter(r=>r.evidence.notes).length,0);
+ assert.deepEqual(rows.map(r=>r.evidence),mandatory.map(r=>r.evidence));assert.deepEqual(rows.map(r=>r.support),mandatory.map(r=>r.support));
+ assert.equal(U.boundedReviewChars(rows,baseline-1),baseline); // mandatory plan cannot be changed to force resumability
+});

@@ -1,6 +1,6 @@
 // Local, source-grounded alignment. AI never receives or creates timings.
 (() => {
-  const version='smart-merge-v6-sequence',legacyAdjacentVersion='smart-merge-v5-adjacent',legacyEvidenceVersion='smart-merge-v4-evidence',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
+  const version='smart-merge-v7-context',legacySequenceVersion='smart-merge-v6-sequence',legacyAdjacentVersion='smart-merge-v5-adjacent',legacyEvidenceVersion='smart-merge-v4-evidence',legacyVersion='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
   const supported=new Set(['en','de','vi','es','fr','it','pt','nl','ja','ko','zh','ru','pl','ar','tr']);
   const unsafe=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
   const nativeText=(x,max)=>typeof x==='string'&&x.length<=max&&!unsafe.test(x);
@@ -511,8 +511,43 @@
     const safeTiming=(sameSpan||gap>=0&&gap<=.25)&&span<=3*primarySpan&&contradictions[0][pair.i-1]<=Math.min(p.start,q.start)&&Math.max(p.end,q.end)<=(a[pair.i+1]?.start??Infinity)&&pair.l===1;
     return {evidence:{before:excerpts[0],after:excerpts[1]},supportRow:safeTiming?first:null};
   }
+  function nearbySourceNotes(a,b,pair,evidence){
+    const p=a[pair.i],q=b[pair.j],supportEnd=Math.max(...b.slice(pair.j,pair.j+pair.l).map(r=>r.end));
+    // These are exact complete neighboring source cues, not a reconstruction
+    // of spoken audio. The bounds mirror the local alignment evidence window.
+    function neighbors(rows,index,direction,edge){
+      const out=[];for(let i=index,n=0;n<2&&i>=0&&i<rows.length;n++,i+=direction){
+        const cue=rows[i],text=identity(cue.text),distance=direction>0?cue.start-edge:edge-cue.end;
+        if(distance>(direction>0?18:10)||!nativeText(text,100)||!text||text.isWellFormed?.()===false)break;
+        out.push({...cue,text});
+      }return out;
+    }
+    const afterA=neighbors(a,pair.i+pair.k,1,p.end),afterB=neighbors(b,pair.j+pair.l,1,supportEnd),notes=[];
+    const list=rows=>JSON.stringify(rows.map(r=>r.text)),offset=n=>`${n>=0?'+':''}${Math.round(n*10)/10}s`;
+    // Report relative cue coverage neutrally: "no primary cue at this time"
+    // is an observation about subtitle records, not evidence that speech was
+    // omitted. Labels identify source tracks rather than ranking them.
+    function following(x,y){
+      let note=`Separate next cues (start offsets from candidate end): primary ${offset(x[0].start-p.end)} ${list(x)}; support ${offset(y[0].start-supportEnd)} ${list(y)}.`;
+      const earlyA=x.filter(r=>r.end<=y[0].start).length,earlyB=y.filter(r=>r.end<=x[0].start).length;
+      if(earlyA||earlyB)note+=` ${earlyA||earlyB} shown ${earlyA?'primary':'support'} cue${(earlyA||earlyB)===1?' ends':'s end'} before the other track's next cue.`;
+      return note;
+    }
+    if(afterA.length&&afterB.length&&!(afterA.length===1&&afterB.length===1&&afterA[0].text===evidence.after&&afterB[0].text===evidence.after)){let note=following(afterA,afterB);if(!nativeText(note,240))note=following(afterA.slice(0,1),afterB.slice(0,1));if(nativeText(note,240))notes.push(note)}
+    const beforeA=neighbors(a,pair.i-1,-1,p.start),beforeB=neighbors(b,pair.j-1,-1,q.start);
+    // If the immediate preceding cue was already supplied as the agreed
+    // anchor, skip just that redundant text. Keep the prior complete cue(s).
+    if(beforeA[0]?.text===evidence.before&&beforeB[0]?.text===evidence.before){beforeA.shift();beforeB.shift()}
+    if(beforeA.length&&beforeB.length){const note=`Separate previous cues (oldest first): primary ${list(beforeA.reverse())}; support ${list(beforeB.reverse())}.`;if(nativeText(note,Math.min(160,340-(notes[0]?.length||0))))notes.push(note)}
+    return notes;
+  }
   function overlaySequence(a,b,rows,language){
     const sequence=sequenceAlignment(a,b),conflicts=['de','en'].includes(language)?[nearbyIndex(a),nearbyIndex(b)]:null,used=new Set(),covered=new Set(),unmatchedSupport=new Set(),competitionBudget={remaining:30000};
+    let notesRemaining=64*1024; // optional only; checkpoint has its own total bound
+    function attachNotes(row,pair){
+      if(!notesRemaining)return;const notes=nearbySourceNotes(a,b,pair,row.evidence),size=notes.reduce((n,t)=>n+t.length,0);
+      if(size&&size<=notesRemaining){row.evidence.notes=notes;notesRemaining-=size}
+    }
     function clear(row){row.support='';row.reason='';delete row.evidence;delete row.supportRow}
     for(let i=0;i<sequence.pairs.length;i++){
       const pair=sequence.pairs[i];if(!pair.k){for(let j=pair.j;j<pair.j+pair.l;j++)unmatchedSupport.add(j);continue}
@@ -527,11 +562,14 @@
         continue;
       }
       const row=rows[pair.i];
-      if(row.support===pair.support&&row.evidence)continue; // existing strict name/near-touch proof
+      if(row.support===pair.support&&row.evidence){
+        attachNotes(row,pair);
+        continue; // existing strict name/near-touch proof
+      }
       clear(row);
       if(!equivalent(pair.primary,pair.support)&&sequenceCompeting(a,b,pair,competitionBudget))continue;
       row.support=pair.support;row.reason='sequence';
-      const admitted=conflicts&&sequenceEvidence(a,b,sequence.pairs,i,pair,language,conflicts);if(admitted){row.evidence=admitted.evidence;if(admitted.supportRow){row.supportRow=admitted.supportRow;row.reason='source-expansion'}}
+      const admitted=conflicts&&sequenceEvidence(a,b,sequence.pairs,i,pair,language,conflicts);if(admitted){row.evidence=admitted.evidence;attachNotes(row,pair);if(admitted.supportRow){row.supportRow=admitted.supportRow;row.reason='source-expansion'}}
     }
     // A supporting cue consumed by sequence alignment cannot survive the
     // older timing planner as an additional independent gap insertion.
@@ -602,6 +640,17 @@
       const addition=`\nAgreed nearby item ${item.id} (context only): before: ${e.before}; after: ${e.after}`;
       if(context.length+addition.length>1000||context.length+addition.length+size>6000||!nativeText(addition,1000))continue;
       context+=addition;corroborated.add(item.id);
+    }
+    // First fit every mandatory agreed excerpt above. Optional context cannot
+    // displace any admitted item, change the batch, or authorize a correction.
+    // Spend any remaining space on following cues across items before older
+    // preceding context; each note is balanced and complete or omitted.
+    for(let n=0;n<2;n++)for(const item of batch){
+      if(!corroborated.has(item.id))continue;
+      const note=byId.get(item.id)?.evidence?.notes?.[n];if(!note||!nativeText(note,240))continue;
+      const addition=`\nNearby source item ${item.id} (context only): ${note}`;
+      if(context.length+addition.length>1000||context.length+addition.length+size>6000)continue;
+      context+=addition;
     }
     return {context,corroborated};
   }
@@ -687,5 +736,5 @@
     if(!payload||typeof payload!=='object')return false;if(payload.type==='smart_merge_context')return Object.keys(payload).length===1;
     return Object.keys(payload).length===5&&payload.type==='smart_merge'&&typeof payload.fingerprint==='string'&&/^[0-9a-f]{32}$/.test(payload.fingerprint)&&supported.has(payload.language)&&nativeText(payload.context,1000)&&Array.isArray(payload.items)&&payload.items.length>=1&&payload.items.length<=8&&new Set(payload.items.map(i=>i?.id)).size===payload.items.length&&payload.items.every(i=>i&&Object.keys(i).length===3&&Number.isInteger(i.id)&&i.id>=0&&i.id<40000&&nativeText(i.primary,1200)&&nativeText(i.support,1200)&&!!(i.primary.trim()||i.support.trim()))&&payload.items.reduce((n,i)=>n+i.primary.length+i.support.length,0)+payload.context.length<=6000;
   }
-  globalThis.SubtitleMineSmartMerge={version,legacyAdjacentVersion,legacyEvidenceVersion,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,sequenceAlignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
+  globalThis.SubtitleMineSmartMerge={version,legacySequenceVersion,legacyAdjacentVersion,legacyEvidenceVersion,legacyVersion,lang,supported,nativeText,clean,parseSite,parseUpload,alignment,sequenceAlignment,plan,batches,batchContext,apply,setRowText,materialize,actionableReview,pruneReviews,pruneCachedGaps,digest,validNative};
 })();

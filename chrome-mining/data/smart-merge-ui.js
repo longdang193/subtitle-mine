@@ -23,7 +23,15 @@
     return !!checkpoint&&checkpoint.generation===generation&&checkpoint.key===key&&checkpoint.revisions===revisions&&(!token||checkpoint.resumeToken===token);
   }
   const contextText=(value,max)=>value.trim().slice(0,max).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu,'');
-  const rowChars=r=>(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0)+(r.evidence?.before.length||0)+(r.evidence?.after.length||0);
+  const noteChars=r=>r.evidence?.notes?.reduce((n,t)=>n+t.length,0)||0;
+  const rowChars=r=>(r.primary?.text.length||0)+r.support.length+r.text.length+(r.review?.proposal.length||0)+(r.evidence?.before.length||0)+(r.evidence?.after.length||0)+noteChars(r);
+  function boundedReviewChars(rows,limit=checkpointLimit){
+    let chars=rows.reduce((n,r)=>n+rowChars(r),0);
+    // Supplemental context must not turn a previously resumable plan into
+    // an oversized one. Required anchors and candidates are never trimmed.
+    if(chars>limit)for(const r of rows){const extra=noteChars(r);if(extra){delete r.evidence.notes;chars-=extra}if(chars<=limit)break}
+    return chars;
+  }
   // The plan remains chronological and retains its stable IDs. Only the order
   // of provider batches changes (when work exceeds one bounded window); no
   // timing is invented and no caption is sent twice after a validated result.
@@ -245,6 +253,7 @@
       // schemas. v4 used the verified audio context and pair flag, unlike v2.
       // Never scan the cache by video/track or loosen the native receipt.
       const predecessorInputs=boundToken?[]:[
+        M.legacySequenceVersion?[M.legacySequenceVersion,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]:null,
         M.legacyAdjacentVersion?[M.legacyAdjacentVersion,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]:null,
         M.legacyEvidenceVersion?[M.legacyEvidenceVersion,...sourceFields,context,reviewEverything,verifiedPair,fingerprint]:null,
         M.legacyVersion?[M.legacyVersion,...sourceFields,legacyContext,reviewEverything,fingerprint]:null
@@ -289,7 +298,7 @@
       if(canResume())progress=checkpoint;
       else{
         checkpoint=null;const result=M.plan(left.rows,right?.rows,{verified:verifiedPair,language:catalog.language,glossary:glossaryText}),batches=M.batches(result.rows,reviewEverything,context.length);
-        progress={key,revisions,generation:cacheAtStart,cacheToken,resumeToken:Symbol('review-window'),result,batches,completed:new Set(),reviewed:new Set(),chars:result.rows.reduce((n,r)=>n+rowChars(r),0),paused:false};
+        progress={key,revisions,generation:cacheAtStart,cacheToken,resumeToken:Symbol('review-window'),result,batches,completed:new Set(),reviewed:new Set(),chars:boundedReviewChars(result.rows),paused:false};
         if(cacheAtStart===cacheGeneration&&progress.chars<=checkpointLimit)checkpoint=progress;
       }
       const {result,batches,completed,reviewed}=progress;
@@ -312,13 +321,13 @@
         if(!valid(epoch))throw Error('cancelled');await checkLive(epoch,left,right);guardContinuation();
         const before=batch.reduce((n,x)=>n+rowChars(rowById.get(x.id)),0);
         if(!allowed(response)||response.fingerprint!==fingerprint||!M.apply(result.rows,response.items,batch,evidenceContext.corroborated,catalog.language))throw Error(response?.status==='ok'?'invalid_response':response?.status||'invalid_response');
-        completed.add(index);for(const x of batch)reviewed.add(x.id);
+        completed.add(index);for(const x of batch){reviewed.add(x.id);const r=rowById.get(x.id);if(r.evidence?.notes)delete r.evidence.notes}
         // Once a provider decision is accepted, keep the lightweight intent
         // even if the bounded checkpoint was not saved or was cleared.
         // Retry must not silently pay for those captions again.
         attempt.resumeToken=progress.resumeToken;
         progress.chars+=batch.reduce((n,x)=>n+rowChars(rowById.get(x.id)),0)-before;
-        if(checkpoint===progress&&progress.chars>checkpointLimit)checkpoint=null;
+        if(checkpoint===progress&&progress.chars>checkpointLimit){progress.chars=boundedReviewChars(result.rows);if(progress.chars>checkpointLimit)checkpoint=null}
       }
       if(!valid(epoch))throw Error('cancelled');endNative();const limited=completed.size<batches.length,coverage=coverageInfo(progress);progress.paused=limited;
       if(!limited||cacheAtStart!==cacheGeneration){if(checkpoint===progress)checkpoint=null}
@@ -355,7 +364,7 @@
       const unique=new Set();for(const [label,text] of candidates){if(!text||unique.has(text))continue;unique.add(text);const button=el('button','sm-merge-candidate',label+': '+text);button.type='button';button.addEventListener('click',e=>{if(!e.isTrusted)return;choice=text;reviewEdit.value=text;for(const b of reviewChoices.children)b.setAttribute('aria-pressed',String(b===button))});reviewChoices.append(button)}
       reviewEdit.value=choice;reviewStatus.textContent=r.review.resolved?'Review choice saved for this cached result.':'';review.dataset.id=String(r.id);
     }
-    function decide(keep){if(!active)return;const r=active.rows.find(x=>String(x.id)===review.dataset.id);if(!r?.review)return;const text=keep?r.primary?.text||r.text:reviewEdit.value.trim();if(!text||!M.nativeText(text,4000))return;const growth=text.length-r.text.length;M.setRowText(r,text);r.review.resolved=true;active.characters+=growth;if(checkpoint?.result.rows===active.rows){checkpoint.chars+=growth;if(checkpoint.chars>checkpointLimit)checkpoint=null}if(active.coverage&&active.coverage.eligible.has(r.id)&&!active.coverage.reviewed.has(r.id)){const c=active.coverage;const manual=active.rows.filter(x=>c.eligible.has(x.id)&&!c.reviewed.has(x.id)&&x.review?.resolved).length;c.manual=manual;c.pending=c.eligible.size-c.reviewed.size-manual}if(active.characters>2*1024*1024){cache.delete(active.key);active.notCached=true}else{let total=[...cache.values()].reduce((n,x)=>n+x.characters,0);while(total>2*1024*1024&&cache.size){const oldest=cache.keys().next().value;total-=cache.get(oldest).characters;cache.delete(oldest)}}install(M.materialize(active.rows),active.lang,active.key);updateReview();showActive(active,active.cachedReuse);persist(active)}
+    function decide(keep){if(!active)return;const r=active.rows.find(x=>String(x.id)===review.dataset.id);if(!r?.review)return;const text=keep?r.primary?.text||r.text:reviewEdit.value.trim();if(!text||!M.nativeText(text,4000))return;const growth=text.length-r.text.length;M.setRowText(r,text);r.review.resolved=true;active.characters+=growth;if(checkpoint?.result.rows===active.rows){checkpoint.chars+=growth;if(checkpoint.chars>checkpointLimit){checkpoint.chars=boundedReviewChars(checkpoint.result.rows);if(checkpoint.chars>checkpointLimit)checkpoint=null}}if(active.coverage&&active.coverage.eligible.has(r.id)&&!active.coverage.reviewed.has(r.id)){const c=active.coverage;const manual=active.rows.filter(x=>c.eligible.has(x.id)&&!c.reviewed.has(x.id)&&x.review?.resolved).length;c.manual=manual;c.pending=c.eligible.size-c.reviewed.size-manual}if(active.characters>2*1024*1024){cache.delete(active.key);active.notCached=true}else{let total=[...cache.values()].reduce((n,x)=>n+x.characters,0);while(total>2*1024*1024&&cache.size){const oldest=cache.keys().next().value;total-=cache.get(oldest).characters;cache.delete(oldest)}}install(M.materialize(active.rows),active.lang,active.key);updateReview();showActive(active,active.cachedReuse);persist(active)}
     function build(){
       const controls=select('CC mode',[['original','Original'],['merge','Smart Merge (AI sends text)']]);mode=controls.select;mode.title='Smart Merge sends selected subtitle text and current-video context to your existing configured AI provider. It may incur charges.';
       box=el('div','sm-merge-config');box.id='subtitle-mine-merge-config';box.hidden=true;row=el('div','sm-merge-status');row.hidden=true;note=el('span','sm-merge-note');note.setAttribute('role','status');change=el('button','','Change');change.type='button';change.title='Change Smart Merge tracks and show review details';change.setAttribute('aria-controls',box.id);change.setAttribute('aria-expanded','false');const modeControl=el('div','sm-merge-mode-controls');modeControl.append(controls.wrap,change);reviewButton=el('button','','Compare current caption');reviewButton.type='button';reviewButton.title='Optional: compare a caption with an alternative. Original is kept automatically.';retry=el('button','','Retry');more=el('button','','Review more (AI)');more.type='button';more.title='Review up to 64 additional unreviewed subtitle batches. May incur API charges.';coverageNote=el('small','sm-merge-coverage');change.hidden=reviewButton.hidden=retry.hidden=more.hidden=coverageNote.hidden=true;dismissStatus=el('button','sm-merge-dismiss','Hide status');dismissStatus.type='button';dismissStatus.title='Hide this completed warning; open Change to see details again';dismissStatus.hidden=true;row.append(note,dismissStatus,retry,more,coverageNote);
@@ -377,5 +386,5 @@
     }
     return {build,invalidate,updateCoverage};
   }
-  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks,pendingBatches,coverageInfo,displayedCoverage,matchesCheckpoint,collapseStatus,canDismissStatus,alignmentStatus};
+  globalThis.SubtitleMineSmartMergeUI={create,errorMessage,verifiedOriginalTrack,defaultTracks,pendingBatches,coverageInfo,displayedCoverage,matchesCheckpoint,collapseStatus,canDismissStatus,alignmentStatus,boundedReviewChars};
 })();
