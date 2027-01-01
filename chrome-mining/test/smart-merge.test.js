@@ -83,3 +83,41 @@ test('YouTube multi-audio catalog requires exact active association and excludes
  const commentary=probe('de.commentary',groups);assert.equal(commentary.associationBlocked,true);assert.equal(commentary.tracks.length,0);
  const missing=probe('de.dialogue',[],[{id:'de.dialogue'},{id:'de.commentary'}]);assert.equal(missing.associationBlocked,true);assert.equal(missing.tracks.length,0);
 });
+
+
+test('site JSON3 validation distinguishes empty, malformed and interleaved timed events',()=>{
+ const parse=body=>body.events.flatMap(e=>e.segs.map(s=>row(e.tStartMs/1000,(e.tStartMs+e.dDurationMs)/1000,s.utf8)));
+ assert.throws(()=>M.parseSite('',parse),/track_empty/);assert.throws(()=>M.parseSite('<html>denied</html>',parse),/track_format/);assert.throws(()=>M.parseSite('{}',parse),/track_format/);
+ assert.deepEqual(M.parseSite(JSON.stringify({events:[{tStartMs:3000,dDurationMs:500,segs:[{utf8:'Later.'}]},{tStartMs:1000,dDurationMs:500,segs:[{utf8:'Earlier.'}]}]}),parse),[row(1,1.5,'Earlier.'),row(3,3.5,'Later.')]);
+});
+test('diagnostic categorizes native failure and never prints untrusted provider error text',()=>{
+ require('../data/smart-merge-cache.js');require('../data/smart-merge-ui.js');const message=SubtitleMineSmartMergeUI.errorMessage;
+ for(const code of ['provider_server_error','provider_error','response_truncated','invalid_json','merge_count_mismatch','invalid_merge','empty_response','provider_refused'])assert.match(message(Error(code),'AI review'),new RegExp(`AI review: ${code}`));
+ assert.match(message(Object.assign(Error('track_empty'),{stage:'support'}),'primary'),/support: track_empty/);
+ assert.ok(!message(Error('secret API key and text'),'bridge').includes('secret'));assert.match(message(Error('secret API key and text'),'bridge'),/bridge: unexpected/);
+});
+
+
+test('oversize or unsupported control caption is isolated to review instead of blocking valid batch',()=>{
+ const p=M.plan([row(1,2,'a'.repeat(1201)),row(3,4,'Unsafe\u0080 text.'),row(5,6,'Healthy caption')],[row(1,2,'b'.repeat(1201)),row(3,4,'Safe text.'),row(5,6,'Healthy caption.')]);const batches=M.batches(p.rows,true);
+ assert.equal(batches.length,1);assert.deepEqual(batches[0].map(x=>x.id),[2]);assert.ok(p.rows[0].review);assert.ok(p.rows[1].review);
+});
+
+
+test('observed caption provenance accepts only verified unique catalog/audio identity',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'};
+ const address=origin+'/api/timedtext?v=fixture&lang=de',url=new URL(address),one={vssId:'.de',languageCode:'de',baseUrl:address};let id='de.A',raw=[one],groups=[{audioTrackId:'de.A',captionTrackIndices:[0]}],available=[{id:'de.A'},{id:'de.B'}];
+ const player={matches:()=>false,getAudioTrack:()=>id?{id,languageCode:'de'}:undefined,getAvailableAudioTracks:()=>available,getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw,audioTracks:groups}}})};const window={fetch(){},postMessage(){},addEventListener(){}};
+ vm.runInNewContext(source,{URL,window,location,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});const proof=()=>window.SubtitleMineCaptionProvenance(url);
+ const a=proof();assert.ok(a?.trackKey);id='de.B';groups=[{audioTrackId:'de.B',captionTrackIndices:[0]}];const b=proof();assert.ok(b);assert.notEqual(a.audioKey,b.audioKey);assert.equal(a.trackKey,b.trackKey);
+ // Coarse identities collide across an active-only catalog. Keep every
+ // query parameter except format and proof-of-origin authentication bound.
+ raw=[{...one,baseUrl:address+'&stream=B&extra=1'}];
+ assert.equal(window.SubtitleMineCaptionProvenance(new URL(address+'&stream=A&extra=1')),null);
+ assert.equal(window.SubtitleMineCaptionProvenance(new URL(address+'&stream=B&extra=2')),null);
+ assert.equal(window.SubtitleMineCaptionProvenance(new URL(address+'&stream=B&extra=1&extra=1')),null);
+ assert.ok(window.SubtitleMineCaptionProvenance(new URL(origin+'/api/timedtext?extra=1&stream=B&lang=de&v=fixture&fmt=json3&pot=fixture-proof')));
+ raw=[one];
+ raw=[one,{...one,vssId:'.de.other',baseUrl:address+'&stream=A'}];assert.equal(proof(),null);raw=[one];id='';assert.equal(proof(),null);
+ id='de.A';groups=[];available=[{id:'de.A'}];raw=[];assert.equal(proof()?.trackKey,'current');assert.equal(window.SubtitleMineCaptionProvenance(new URL('https://m.youtube.com/api/timedtext?v=fixture&lang=de')),null);
+});
