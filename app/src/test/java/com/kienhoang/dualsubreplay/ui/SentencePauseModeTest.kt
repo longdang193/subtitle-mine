@@ -217,6 +217,60 @@ class SentencePauseModeTest {
     }
 
     @Test
+    fun GermanOrdinalsAndAbbreviationsAreNotSentenceEndsAcrossDisplayFormats() {
+        for (text in listOf(
+            "Am 19. Januar kommt er zurück.",
+            "Das ist das 1. Kapitel.",
+            "1. Kapitel: Wir lernen.",
+            "Wir sprechen z. B. über Autos.",
+            "Dr. Meyer kommt morgen.",
+            "Er wohnt in der Hauptstr. 12.",
+        )) {
+            assertPreparedPauses(text, listOf(text.split(' ').size))
+        }
+    }
+
+    @Test
+    fun genuineNumericLetterAndQuotedSentenceEndsAcrossDisplayFormats() {
+        assertPreparedPauses("Er ist 19. Morgen kommt er zurück.", listOf(3, 7))
+        assertPreparedPauses("Das ist Vitamin A. Vitamin B fehlt.", listOf(4, 7))
+        assertPreparedPauses("Er sagte: „Guten Morgen.“", listOf(4))
+        assertPreparedPauses("„Ja!“ Danach geht er.", listOf(1, 4))
+        assertPreparedPauses("Der Text heißt ‚Hallo.‘", listOf(4))
+    }
+
+    @Test
+    fun ordinalAndAbbreviationContextAcrossIndependentSourceCues() {
+        val chunks = listOf("Am", "19.", "Januar kommt er zurück.", "Wir sprechen z.", "B.", "über Autos.")
+        val source = chunks.mapIndexed { i, text ->
+            SubtitleSegment(i.toLong(), 1000L + i * 2000, 2500L + i * 2000, text)
+        }
+        assertEquals(listOf(6500L, 12500L), sentencePauseBoundaries(source))
+    }
+
+    private fun assertPreparedPauses(text: String, endWordIndices: List<Int>) {
+        val words = text.split(' ').mapIndexed { i, word ->
+            SubtitleWord(word, 1000 + i * 500L, 1500 + i * 500L)
+        }
+        val end = words.last().endMs
+        val source = listOf(SubtitleSegment(0, 1000, end, text, words = words))
+        val expected = endWordIndices.map { words[it - 1].endMs }
+        for (natural in listOf(false, true)) {
+            for (format in CaptionFormat.entries) {
+                val displayed = captionDisplaySegments(source, format, natural)
+                val label = "$text; natural=$natural; format=$format"
+                assertEquals(label, expected, sentencePauseBoundaries(displayed))
+                val driver = StudyPlaybackDriver()
+                val stops = (1000L..end step 33).filter { at(driver, it, displayed) == StudyAction.Pause }
+                assertEquals(label, expected.size, stops.size)
+                expected.zip(stops).forEach { (boundary, stop) ->
+                    assertTrue(label, stop in (boundary - STUDY_PAUSE_LEAD_MS)..boundary)
+                }
+            }
+        }
+    }
+
+    @Test
     fun incompleteWordTimingCannotPauseBeforeTheUntimedSentenceTail() {
         val row = SubtitleSegment(
             0, 1000, 4000, "Wir gehen heute nach Hause.",

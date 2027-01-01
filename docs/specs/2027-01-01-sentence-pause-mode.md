@@ -31,3 +31,9 @@ Reproduced from the reported rows "19 Menschen sind in diesem" / "Eisfall bereit
 with a gap exceeding the translation join limit. Use a distinct cached punctuation/timing plan
 on the existing playback clock. Confirm that both subtitle display formats, natural flow on/off,
 short clock corrections, explicit replay and rolling windows preserve the pause contract.
+
+Review follow-up: distinguish German ordinals (including dates and chapter numbers) and
+multi-part abbreviations from sentence punctuation using neighboring source text, even when
+the formatter divided it into rows. Accept German closing quotes and standalone letter
+endings; retain true numeric endings. Keep the existing display/translation formatter unchanged.
+Validate with real caption preparation and playback ticks in all four display configurations.
