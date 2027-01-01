@@ -58,7 +58,7 @@
       if(historySnapshot?.items===s.historyRows&&historySnapshot.version===resultVersion&&historySnapshot.prefs===prefs&&historySnapshot.lang===lang)
         return historySnapshot.results;
       let rows=null;
-      if(['auto','site'].includes(prefs.mode)&&!s.fragment){
+      if(['auto','site'].includes(prefs.mode)&&!s.fragment&&!s.smartMerged){
         rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
         if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
       }
@@ -185,7 +185,7 @@
       if(nativeCache){nativeCache=null;lastAlignment=null;resultVersion++}
     }
     function nativeTranslation(s){
-      if(s.fragment||!s.video){clearNativeCache();return ''}
+      if(s.fragment||!s.video||s.smartMerged){clearNativeCache();return ''}
       if(s.site==='youtube'){
         const requestKey=trackKey(s),found=trackBuffer.get(requestKey);
         if(found){siteRequests.delete(requestKey);return currentAlignment(found,s.cue)}
@@ -248,6 +248,14 @@
     function update(allowDownload=false,state=null){
       if(!row)return;
       const s=state||getState(),hidden=!ready||prefs.mode==='off'||!s.valid||!s.cue||!!s.cue.nativeOnly;
+      // A native translated track can finish while Smart Merge is displaying
+      // a different caption source. Make that pending original eligible for
+      // refetch/reuse when the user returns to Original (the page keeps its
+      // bounded successful track). Do not mislabel it as a merged translation.
+      if(s.smartMerged&&historyState&&!historyState.smartMerged&&historyState.site==='youtube'){
+        const previous=trackKey(historyState);if(typeof siteRequests.get(previous)==='number')siteRequests.delete(previous);
+        clearTimeout(timer);timer=null;timerKey=null;
+      }
       historyState=s;
       if(row.hidden!==hidden)row.hidden=hidden;
       if(hidden){lastAlignment=null;if(nativeCache&&!nativeCacheValid(s))clearNativeCache();render('');return}
@@ -312,7 +320,7 @@
         const lang=T.code(s.language)||prefs.source;
         if(lang&&lang===prefs.target)return ()=>'';
         let rows=null;
-        if(['auto','site'].includes(prefs.mode)&&!s.fragment){
+        if(['auto','site'].includes(prefs.mode)&&!s.fragment&&!s.smartMerged){
           rows=s.site==='youtube'?trackBuffer.get(trackKey(s)):null;
           if(s.site!=='youtube'&&nativeCacheValid(s))rows=nativeCache.rows;
         }

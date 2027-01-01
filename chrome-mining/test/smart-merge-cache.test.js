@@ -1,0 +1,31 @@
+const test=require('node:test'),assert=require('node:assert/strict');require('../data/smart-merge.js');require('../data/smart-merge-cache.js');const C=SubtitleMineSmartMergeCache,M=SubtitleMineSmartMerge;
+const fp='a'.repeat(32),id=n=>n.toString(16).padStart(64,'0'),row=(start,end,text)=>({start,end,text,words:null});
+function result(n=0){return {lang:'de',lowConfidence:false,rows:[{id:n,...row(1,2,'Wir lernen Deutsch.'),review:null}]}}
+function fake({quota=10*1024*1024,other=0,fail=false}={}){let value;const clone=x=>x===undefined?undefined:structuredClone(x);return {QUOTA_BYTES:quota,get:async()=>{if(fail)throw Error('disabled');return {[C.storageKey]:clone(value)}},getBytesInUse:async k=>(k===null?other:0)+(value?Buffer.byteLength(JSON.stringify(value))+C.storageKey.length:0),set:async items=>{if(fail)throw Error('disabled');value=clone(items[C.storageKey])},peek:()=>clone(value),inject:x=>{value=clone(x)}}}
+test('only resulting cues and necessary review evidence are serialized; roundtrip timing and choices',()=>{
+ const raw={start:1,end:3,text:'Wir gelerent.',words:[{text:'Wir',time:1},{text:'gelerent.',time:2}]};
+ const reviewPrimary={start:4,end:5,text:'Am Nordtor.'};
+ const saved={key:id(1),fingerprint:fp,label:'private_filename.srt',lang:'de',limited:false,lowConfidence:false,rows:[{id:0,start:1,end:3,primary:raw,support:'Wir gelernt.',text:'Wir gelernt.'},{id:1,start:4,end:5,primary:reviewPrimary,support:'Am Osttor.',text:'Am Osttor.',review:{proposal:'Am Nordtor.',reason:'Uncertain',resolved:true}}]};
+ const encoded=C.encode(saved);assert.ok(encoded);const json=JSON.stringify(encoded);assert.ok(!json.includes('private_filename'));assert.ok(!json.includes('gelerent'));assert.ok(json.includes('Nordtor'));
+ const decoded=C.decode(encoded,{key:saved.key,fingerprint:fp});assert.deepEqual(M.materialize(decoded.rows),M.materialize(saved.rows));assert.equal(decoded.rows[1].review.resolved,true);assert.equal(decoded.rows[1].primary.text,'Am Nordtor.');
+ assert.equal(C.encode({...saved,limited:true}),null);const unsafe={...saved,rows:[{id:0,start:1,end:3,text:'Bad timing.',primary:{start:1,end:3,text:'Bad timing.',words:[{text:'Bad',time:NaN}]},support:''}]};assert.equal(C.encode(unsafe),null);
+});
+test('invalid persisted rows, unsupported language, duplicate IDs and stale schema are rejected',async()=>{
+ assert.equal(C.validResult({...result(),lang:'zz'}),false);assert.equal(C.validResult({...result(),rows:[{...result().rows[0],start:3}]}),false);assert.equal(C.validResult({...result(),rows:[result().rows[0],result().rows[0]]}),false);
+ assert.equal(C.validResult({...result(),rows:[{...result().rows[0],review:{primary:{text:'Different.',words:null},support:'',proposal:'',reason:'',resolved:false}}]}),false);
+ const s=fake(),c=C.create(s,()=>1000);s.inject({version:999,clearToken:'0',entries:[{key:id(1),fingerprint:fp,created:10,used:10,result:result()}]});assert.equal((await c.get(id(1),fp,'de')).status,'miss');assert.equal(s.peek().version,1);
+});
+test('bounded LRU, strict fingerprint/language and creation TTL independent of access',async()=>{
+ let now=1000;const s=fake(),c=C.create(s,()=>now,()=> 'clear-token');const token=(await c.get(id(0),fp,'de')).clearToken;
+ for(let i=1;i<=6;i++){now++;assert.equal((await c.put(id(i),fp,result(i),token)).status,'ok')}
+ now++;assert.equal((await c.get(id(1),fp,'de')).status,'ok');now++;assert.equal((await c.put(id(7),fp,result(7),token)).status,'ok');assert.equal((await c.get(id(2),fp,'de')).status,'miss');assert.equal((await c.get(id(1),'b'.repeat(32),'de')).status,'miss');assert.equal((await c.get(id(1),fp,'en')).status,'miss');assert.equal(s.peek().entries.length,C.maxEntries);
+ now=1001+C.ttl+1;assert.equal((await c.get(id(1),fp,'de')).status,'miss');
+});
+test('quota preserves unrelated settings, clear token rejects late writer, serialized concurrent writes survive',async()=>{
+ let now=1000;const s=fake(),c=C.create(s,()=>++now,()=> 'clear-token');const token=(await c.get(id(0),fp,'de')).clearToken;
+ await Promise.all([c.put(id(1),fp,result(1),token),c.put(id(2),fp,result(2),token)]);assert.equal(s.peek().entries.length,2);
+ const cleared=await c.clear();assert.equal(cleared.status,'ok');assert.equal((await c.put(id(3),fp,result(3),token)).status,'cache_cleared');assert.equal(s.peek().entries.length,0);
+ const low=fake({quota:200000,other:150000}),lc=C.create(low,()=>now);assert.equal((await lc.put(id(1),fp,result(), '0')).status,'cache_unavailable');assert.equal(low.peek(),undefined);
+ const q=fake({quota:70000}),qc=C.create(q,()=>++now);for(let i=1;i<=6;i++)await qc.put(id(i),fp,{lang:'de',lowConfidence:false,rows:[{id:0,...row(1,2,'x'.repeat(1000)),review:null}]},'0');assert.ok(q.peek().entries.length<6);assert.ok(Buffer.byteLength(JSON.stringify(q.peek()))<70000-65536);
+ assert.equal((await C.create(fake({fail:true})).get(id(1),fp,'de')).status,'cache_unavailable');
+});

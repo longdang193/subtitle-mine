@@ -1,7 +1,7 @@
 (() => {
   let videoId=null, playerVideo=null, panel=null, line=null, status=null, title=null, previous=null, replay=null, next=null;
   let cues=[], language='', active=-1, drag=null, busy=false, requestGeneration=0, ccAttempt=0, queued=false;
-  let sourceTrackKey='', streamRevision=0, transcriptEpoch=0;
+  let sourceTrackKey='', streamRevision=0, transcriptEpoch=0,originalRaw=null,originalLang='',mergedKey='';
   let history=null,historyRows=[],windowStart=-1,renderedSource=null;
   const sentencePanel=SubtitleMineListening.createPanel();
   let transcript=null;
@@ -13,8 +13,15 @@
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
   const translation=SubtitleMineTranslationUI.create(translationState,()=>transcript?.translationChanged());
+  const smartMerge=youtube?SubtitleMineSmartMergeUI.create({getState:()=>({id:watchId(),video:playerVideo,sourceKey:sourceTrackKey,lang:originalLang,raw:originalRaw,valid:!!liveContext()}),
+    install:(raw,lang,key)=>setMergedTrack(raw,lang,key),restore:()=>{if(mergedKey&&originalRaw)setMergedTrack(originalRaw,originalLang,'')},seek:time=>{if(canSeek())seekIndex(SubtitleMine.displayedLine(cues,time))}}):null;
+  function setMergedTrack(raw,lang,key){
+    if(!youtube||!originalRaw)return;
+    mergedKey=key;cues=key?streams.timeline(raw,lang):SubtitleMine.miningCues(raw,lang);language=lang;setListeningPlan(raw);transcriptEpoch++;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
+    if(panel)refresh();
+  }
   function translationState(live){
-    return {site,id:watchId(),sourceKey:youtube?sourceTrackKey:String(streamRevision),language,cue:cues[active],cues,active,validTrack,
+    return {site,id:watchId(),sourceKey:youtube?(mergedKey?'merged:'+mergedKey:sourceTrackKey):String(streamRevision),smartMerged:!!mergedKey,language,cue:cues[active],cues,active,validTrack,
       fragment:streamMode==='fragment',video:playerVideo,historyRows,valid:!!panel&&!panel.hidden&&(live===undefined?!!liveContext():live)};
   }
   let lastWatchUrl, lastWatchId;
@@ -401,6 +408,7 @@
   }
   function changeVideo(id){
     if(id===videoId)return;
+    if(smartMerge){originalRaw=null;mergedKey='';smartMerge.invalidate()}
     if(!youtube&&playerVideo&&videoId){
       retiredVideo=playerVideo;retireTracks(playerVideo);retiredSrc=playerVideo.currentSrc;retiredRoute=videoId;
       retiredCaption=streamMode==='fragment'?cues[0]?.text||'':'';
@@ -560,12 +568,12 @@
     listeningControl.addEventListener('change',saveListeningMode);
     listeningSetting.append(node('span','','Listening'),listeningControl);
     const controls=node('div','sm-head-controls');
-    const translationElements=translation.build();
+    const translationElements=translation.build(),mergeElements=smartMerge?.build();
     transcript=SubtitleMineTranscript.create({getState:transcriptState,peek:translation.peek,mine:captureCue,seek:transcriptSeek,
       pause:()=>{if(busy||!liveContext())return false;streams.playback(site,playerVideo,false);return true},
       layout:layoutTranscript});
     const transcriptElements=transcript.build();
-    nav.append(previous,replay,next);controls.append(captionSetting,listeningSetting,translationElements.controls,transcriptElements.toggle,nav);head.append(title,controls);
+    nav.append(previous,replay,next);controls.append(captionSetting);if(mergeElements)controls.append(mergeElements.control);controls.append(listeningSetting,translationElements.controls,transcriptElements.toggle,nav);head.append(title,controls);
     history=node('div','sm-sentence-history');history.hidden=true;
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
     status=node('span','sm-status','Ready');status.setAttribute('role','status');
@@ -573,7 +581,7 @@
     const foot=node('div','sm-foot'),keys=node('span','','Click a word or drag a phrase · Space: play/pause');
     replayHint=node('span','',' · Ctrl+Space: replay');replayHint.hidden=true;keys.append(replayHint);
     foot.append(keys,listeningNote,status);
-    panel.append(head,history,line,translationElements.row,foot);draw();
+    panel.append(head);if(mergeElements)panel.append(mergeElements.box,mergeElements.row);panel.append(history,line,translationElements.row,foot);if(mergeElements)panel.append(mergeElements.review);draw();
     new ResizeObserver(layoutTranscript).observe(panel);
     panel.addEventListener('pointerdown',e=>{
       const w=e.target.closest('.sm-word');const range=wordRange(w);
@@ -677,6 +685,7 @@
       }
     }
     if(current!==playerVideo){
+      if(smartMerge&&playerVideo)smartMerge.invalidate();
       replayRequest=null;cancelBoundary();resetListening();transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
       if(!youtube){resetStream();ignoredFragment=retiredCaption;cues=[];active=-1;draw()}
       if(panel)announce('Click a word or drag a phrase');
@@ -723,10 +732,10 @@
     const id=watchId();if(!id||d.videoId!==id)return;
     changeVideo(id);
     const newKey=typeof d.trackKey==='string'&&d.trackKey.length<=600?d.trackKey:'';
-    if(d.text===trackText&&language===d.lang&&sourceTrackKey===newKey)return;
+    if(d.text===trackText&&originalLang===d.lang&&sourceTrackKey===newKey)return;
     try{
       const raw=DualSub.parseCaptions(d.text),parsed=SubtitleMine.miningCues(raw,d.lang);if(!parsed.length)return;
-      transcriptEpoch++;trackText=d.text;sourceTrackKey=newKey;cues=parsed;setListeningPlan(raw);language=d.lang;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
+      if(smartMerge){originalRaw=null;mergedKey='';smartMerge.invalidate()}originalRaw=raw;originalLang=d.lang;transcriptEpoch++;trackText=d.text;sourceTrackKey=newKey;cues=parsed;setListeningPlan(raw);language=d.lang;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
       if(captionTimer){clearTimeout(captionTimer);captionTimer=null}
       announce('Click a word or drag a phrase');if(panel)refresh();schedule();
     }catch{}
