@@ -1,6 +1,6 @@
 // Local, source-grounded alignment. AI never receives or creates timings.
 (() => {
-  const version='smart-merge-v1',maxRows=20000,maxBytes=8*1024*1024;
+  const version='smart-merge-v2',maxRows=20000,maxBytes=8*1024*1024;
   const supported=new Set(['en','de','vi','es','fr','it','pt','nl','ja','ko','zh','ru','pl','ar','tr']);
   const unsafe=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
   const nativeText=(x,max)=>typeof x==='string'&&x.length<=max&&!unsafe.test(x);
@@ -34,21 +34,36 @@
     }
     return clean(rows);
   }
-  function anchors(rows){const map=new Map();for(const r of rows){const t=norm(r.text);if(t.length<8)continue;map.set(t,map.has(t)?null:r)}return map}
+  const identity=t=>String(t||'').normalize('NFC').replace(/\s+/gu,' ').trim();
+  function anchors(rows){const map=new Map();for(const r of rows){const t=identity(r.text);if(t.length<8)continue;map.set(t,map.has(t)?null:r)}return map}
   function alignment(a,b){
     const left=anchors(a),right=anchors(b),samples=[];
-    for(const [text,x] of left){const y=right.get(text);if(x&&y&&Math.abs(x.start-y.start)<=10&&Math.abs((x.end-x.start)-(y.end-y.start))<=.7)samples.push({d:x.start-y.start,t:x.start})}
+    for(const [text,x] of left){const y=right.get(text);if(x&&y&&Math.abs(x.start-y.start)<=10&&Math.abs((x.end-x.start)-(y.end-y.start))<=.7)samples.push({d:x.start-y.start,t:x.start,source:y.start})}
     if(samples.length<3)return {offset:0,confident:false};
     const ranked=samples.map(x=>x.d).sort((a,b)=>a-b),mid=ranked[Math.floor(ranked.length/2)],inliers=samples.filter(x=>Math.abs(x.d-mid)<=.18),spread=Math.max(...inliers.map(x=>x.t))-Math.min(...inliers.map(x=>x.t));
-    return inliers.length>=3&&inliers.length>=samples.length*.8&&spread>=6?{offset:mid,confident:true}:{offset:0,confident:false};
+    const confident=inliers.length>=3&&inliers.length>=samples.length*.8&&spread>=6;return {offset:confident?mid:0,confident,anchors:samples.sort((a,b)=>a.source-b.source)};
+  }
+  // A global offset is only a hypothesis. Require nearby matching text on both
+  // sides of a candidate gap, with compatible local offsets. A later scene can
+  // drift even if the opening credits supplied perfect anchors.
+  function localOffset(align,row){
+    const samples=align.anchors;if(!samples?.length)return null;
+    let lo=0,hi=samples.length;while(lo<hi){const mid=(lo+hi)>>1;if(samples[mid].source<row.start-1e-6)lo=mid+1;else hi=mid}
+    const before=samples[lo-1],after=samples[lo];
+    if(!before||!after||before.source>row.start||after.source<row.end-1e-6||row.start-before.source>15||after.source-row.end>15||Math.abs(before.d-after.d)>.18)return null;
+    const offset=(before.d+after.d)/2;
+    const third=[samples[lo-2],samples[lo+1]].some(a=>a&&Math.abs(a.source-row.start)<=30&&Math.abs(a.d-offset)<=.18);
+    return third?offset:null;
   }
   function plan(primary,support){
     const a=clean(primary),b=support?.length?clean(support):[],align=alignment(a,b),out=a.map((r,id)=>({id,primary:r,support:'',reason:'',start:r.start,end:r.end,text:r.text}));
     // Connect overlapping intervals only when matching coverage is plausible.
     // A wide supporting cue must not be copied to each narrower primary cue.
     let i=0,j=0;const pairs=new Map(),used=new Set();
-    const adjusted=b.map(r=>({...r,start:r.start+align.offset,end:r.end+align.offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+align.offset}))}:{})}));
-    for(const [k,x] of adjusted.entries()){
+    const adjusted=b.map((r,k)=>{const proven=localOffset(align,r),offset=proven??0;return {...r,sourceIndex:k,locallyAligned:proven!==null,start:r.start+offset,end:r.end+offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+offset}))}:{})}}).sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex);
+    const sameText=new Map();for(const r of a){const key=norm(r.text);if(!sameText.has(key))sameText.set(key,[]);sameText.get(key).push(r.start)}
+    function nearbyDuplicate(x){const times=sameText.get(norm(x.text))||[];let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<x.start-10)lo=mid+1;else hi=mid}return lo<times.length&&times[lo]<=x.end+10}
+    for(const x of adjusted){
       while(i<a.length&&a[i].end<=x.start+.06)i++;
       const hits=[];for(j=i;j<a.length&&a[j].start<x.end-.06;j++){
         if(j-i>64)throw Error('ambiguous_track');if(Math.min(a[j].end,x.end)-Math.max(a[j].start,x.start)>.08)hits.push(j);
@@ -68,9 +83,9 @@
       }
         // Missing captions require several reliable matching timing anchors and
         // must fit wholly in a genuine gap. Use only a source cue's own time.
-        if(hits.length===0&&align.confident&&x.start>=0&&x.end>x.start&&(!a[i-1]||a[i-1].end<=x.start)&&(!a[i]||a[i].start>=x.end)&&
+        if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&(!a[i-1]||a[i-1].end<=x.start)&&(!a[i]||a[i].start>=x.end)&&
           !(a[i-1]&&x.start-a[i-1].end<.75&&norm(a[i-1].text)===norm(x.text))&&!(a[i]&&a[i].start-x.end<.75&&norm(a[i].text)===norm(x.text)))
-          out.push({id:a.length+k,primary:null,support:x.text,reason:'gap',supportRow:x,start:x.start,end:x.end,text:x.text});
+          {const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
         continue;
       }
       const h=hits[0];if(!pairs.has(h))pairs.set(h,[]);pairs.get(h).push(x);
@@ -82,20 +97,20 @@
     }
     return {align,rows:out.sort((x,y)=>x.start-y.start||x.id-y.id)};
   }
-  // Match exact source text after normalization; factual words and numbers
-  // are not automatically replaced. A single supported lowercase Latin insertion/deletion typo may
-  // be accepted only if it cannot affect a protected numeric/negation token.
+  // Text-only evidence cannot distinguish real words from transcription typos
+  // (leben/kleben, for example). Only whitespace/NFC and a terminal sentence
+  // period after a letter are auto-safe. Lexical, sign, unit, case and other
+  // punctuation changes are explicit review, irrespective of AI confidence.
   const protectedWords=/^(?:\d|no$|not$|never$|none$|nicht$|nie$|kein|ohne$|weder$|nein$|sans$|pas$|nunca$|kh[oô]ng$)/iu;
   function oneEdit(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0,j=0,n=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(++n>1)return false;if(a.length>=b.length)i++;if(b.length>=a.length)j++}return n+(a.length-i)+(b.length-j)<=1}
-  const numeric=t=>(t.match(/[+\-]?\d[\d.,:/%+-]*/gu)||[]).join('|');
+  // Preserve signs (including Unicode minus), complete numeric spelling and
+  // nearby unit tokens. Do not equate decimal separators or drop percentages.
+  const numeric=t=>Array.from(t.normalize('NFKC').replace(/−/gu,'-').matchAll(/(?:[+\-]\s*)?\p{Nd}[\p{Nd}.,:/%+\-]*(?:\s*(?:°\s*[CFK]\b|[%‰]|[\p{L}\p{M}]+))?/gu),m=>m[0].replace(/\s+/gu,'')).join('|');
+  const sentencePeriod=t=>identity(t).replace(/(\p{L})\.$/u,'$1');
   function safeAutomatic(primary,support,text){
-    if(!primary||!text||numeric(primary)!==numeric(text))return false;if(norm(primary)===norm(text))return !(/[?!]/.test(primary)!==/[?!]/.test(text));
-    if(!support||norm(text)!==norm(support))return false;
-    const a=primary.match(/[\p{L}\p{M}\p{N}]+/gu)||[],b=text.match(/[\p{L}\p{M}\p{N}]+/gu)||[];
-    if(a.length!==b.length)return false;let differences=0;
-    for(let i=0;i<a.length;i++){if(a[i].toLowerCase()===b[i].toLowerCase())continue;
-      if(++differences>1||a[i].length<5||b[i].length<5||Math.abs(a[i].length-b[i].length)!==1||!/^[\p{Script=Latin}\p{M}]+$/u.test(a[i])||!/^[\p{Script=Latin}\p{M}]+$/u.test(b[i])||a[i]!==a[i].toLowerCase()||b[i]!==b[i].toLowerCase()||protectedWords.test(a[i])||protectedWords.test(b[i])||!oneEdit(a[i],b[i]))return false;
-    }return differences===1;
+    if(!primary||!text||numeric(primary)!==numeric(text))return false;
+    if(identity(primary)===identity(text))return true;
+    return !!support&&identity(text)===identity(support)&&sentencePeriod(primary)===sentencePeriod(text);
   }
   function boundedCorrection(primary,support,text){
     if(typeof text!=='string'||!text.trim()||text.length>1200||text.includes('\0'))return false;

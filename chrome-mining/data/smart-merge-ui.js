@@ -66,6 +66,7 @@
     function track(key){return uploads.get(key)||catalog?.tracks.find(t=>t.key===key)}
     function validation(){const a=track(primary.value),b=track(support.value),single=support.value==='single';
       if(!M.supported.has(catalog.language))return 'This caption language is not supported by the configured Smart Merge bridge.';
+      if(catalog.associationBlocked&&(!a||(!b&&!single)))return 'Active audio track association could not be verified. Original captions retained; upload matching subtitle files to continue.';
       if(!a||(!b&&!single))return 'Choose two tracks, upload a supporting file, or explicitly choose single-track review.';
       if(!single&&(primary.value===support.value||a.hash&&a.hash===b.hash))return 'Choose two different subtitle tracks.';
       if(a.lang!==catalog.language||(!single&&b.lang!==catalog.language))return 'Both tracks must match the current audio/caption language.';
@@ -78,11 +79,11 @@
       const code=M.lang(answer?.language),audio=M.lang(answer?.audioLanguage);
       if(allowed(answer)&&code&&typeof answer.audioKey==='string'&&answer.audioKey.length<=300){
         if(firstAudioKey!==null&&firstAudioKey!==answer.audioKey){invalidate();throw Error('cancelled')}
-        const tracks=availableTracks(answer);if(!tracks.length&&M.lang(consent.lang)===code)tracks.push({key:'current',label:'Current original caption track',lang:code});firstAudioKey=answer.audioKey;
-        catalog={language:code,audioLanguage:audio,audioKey:answer.audioKey,title:typeof answer.title==='string'?answer.title.slice(0,250):'',tracks};
+        const tracks=availableTracks(answer);if(!answer.associationBlocked&&!tracks.length&&M.lang(consent.lang)===code)tracks.push({key:'current',label:'Current original caption track',lang:code});firstAudioKey=answer.audioKey;
+        catalog={language:code,audioLanguage:audio,audioKey:answer.audioKey,title:typeof answer.title==='string'?answer.title.slice(0,250):'',associationBlocked:answer.associationBlocked===true,tracks};
       }else if(initial){
         const lang=M.lang(consent.lang);if(!lang)throw Error('unavailable');
-        catalog={language:lang,audioLanguage:'',audioKey:'current:'+consent.sourceKey,title:'',tracks:[{key:'current',label:'Current original caption track',lang}]};firstAudioKey=catalog.audioKey;
+        catalog={language:lang,audioLanguage:'',audioKey:'current:'+consent.sourceKey,title:'',associationBlocked:true,tracks:[]};firstAudioKey=catalog.audioKey;
       }else if(!catalog||catalog.tracks.some(t=>t.key!=='current')){invalidate();throw Error('cancelled')}
       if(initial&&lastChoice?.id===consent.id&&lastChoice.sourceKey===consent.sourceKey&&lastChoice.audioKey===catalog.audioKey){
         uploads=new Map(lastChoice.uploads);populate(catalog,true);if([...primary.options].some(o=>o.value===lastChoice.primary))primary.value=lastChoice.primary;if([...support.options].some(o=>o.value===lastChoice.support))support.value=lastChoice.support;title.value=lastChoice.title;glossary.value=lastChoice.glossary;reviewAll.checked=lastChoice.all;
@@ -102,7 +103,7 @@
     }
     async function checkLive(epoch,left,right){
       if(!valid(epoch))throw Error('cancelled');
-      if(catalog.tracks.some(t=>t.key!=='current')){
+      if(catalog.tracks.some(t=>t.key!=='current')||catalog.associationBlocked&&!catalog.audioKey.startsWith('current:')){
         const live=await pageRequest('smart-merge-catalog',{fallback:consent.lang},2500);
         if(!valid(epoch))throw Error('cancelled');
         if(!allowed(live)||live.audioKey!==catalog.audioKey||![left,right].filter(Boolean).every(t=>uploads.has(t.key)||live.tracks?.some(x=>x.key===t.key))){invalidate('Subtitle or audio context changed. Select Smart Merge again.');throw Error('cancelled')}
@@ -151,7 +152,7 @@
       if(!valid(epoch))throw Error('cancelled');endNative();const keep=cacheAtStart===cacheGeneration,saved={key,fingerprint,created:Date.now(),cacheToken:keep?cacheToken:null,rows:result.rows,lang:catalog.language,label,limited:batches.length>maxBatches,lowConfidence:!!right&&!result.align.confident,storageStatus:keep?(cacheToken?'':'session cache only'):'cache cleared'};
       remember(saved,keep);activate(saved,false);if(keep)persist(saved);
     }
-    function showActive(saved,cached){status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.lowConfidence?' · timing uncertain, gaps not filled':'')+(saved.limited?' · AI review cap reached, remaining originals retained':'')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:''))}
+    function showActive(saved,cached){status((cached?'Cached Smart Merge reused: ':'Smart Merge active: ')+saved.label+(saved.lowConfidence?' · timing uncertain, only locally verified gaps filled':'')+(saved.limited?' · AI review cap reached, remaining originals retained':'')+(saved.notCached?' · track exceeds session cache limit':'')+(saved.storageStatus?' · '+saved.storageStatus:''))}
     function activate(saved,cached){active=saved;saved.cachedReuse=cached;install(M.materialize(saved.rows),saved.lang,saved.key);box.hidden=true;row.hidden=false;change.hidden=false;retry.hidden=true;showActive(saved,cached);updateReview()}
     function updateReview(){if(!active)return;const reviews=active.rows.filter(r=>r.review),pending=reviews.filter(r=>!r.review.resolved);reviewButton.hidden=!reviews.length;reviewButton.textContent=`Review changes (${pending.length})`;if(!reviews.length)review.hidden=true;if(!review.hidden)drawReview()}
     function drawReview(){const rows=active?.rows.filter(r=>r.review)||[];reviewChoices.replaceChildren();reviewSelect.replaceChildren();for(const r of rows)option(reviewSelect,String(r.id),`${Math.floor(r.start/60)}:${String(Math.floor(r.start)%60).padStart(2,'0')} · ${r.primary?.text.slice(0,60)||'Caption'}${r.review.resolved?' ✓':''}`);if(!rows.length){review.hidden=true;return}const r=rows.find(x=>!x.review.resolved)||rows[0];reviewSelect.value=String(r.id);drawCandidate(r)}

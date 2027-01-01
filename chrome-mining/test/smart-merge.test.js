@@ -20,7 +20,7 @@ test('AI decisions preserve factual differences and reject invented or malformed
  const a=[row(1,2,'viel gelerent.'),row(2,3,'Wir kommen am Nordtor.'),row(3,4,'12 Freunde.'),row(4,5,'Frau Winterfeld.')];
  const b=[row(1,2,'viel gelernt.'),row(2,3,'Wir kommen am Osttor.'),row(3,4,'13 Freunde.'),row(4,5,'Frau Winterfels.')];
  const p=M.plan(a,b),batch=M.batches(p.rows)[0];assert.equal(batch.length,4);
- const response=batch.map(x=>({id:x.id,decision:'support',text:x.support}));assert.equal(M.apply(p.rows,response,batch),true);assert.equal(p.rows[0].text,'viel gelernt.');assert.equal(p.rows[1].text,a[1].text);assert.ok(p.rows[1].review);assert.equal(p.rows[2].text,a[2].text);assert.ok(p.rows[3].review);
+ const response=batch.map(x=>({id:x.id,decision:'support',text:x.support}));assert.equal(M.apply(p.rows,response,batch),true);assert.equal(p.rows[0].text,a[0].text);assert.ok(p.rows[0].review);assert.equal(p.rows[1].text,a[1].text);assert.ok(p.rows[1].review);assert.equal(p.rows[2].text,a[2].text);assert.ok(p.rows[3].review);
  const q=M.plan(a,b);assert.equal(M.apply(q.rows,[...response.slice(0,3),{id:0,decision:'support',text:response[0].text}],batch),false);assert.deepEqual(M.materialize(q.rows),a);
  const z=M.plan([row(1,2,'12 Freunde.')],[]);const one=M.batches(z.rows,true)[0];assert.equal(M.apply(z.rows,[{id:0,decision:'corrected',text:'13 Freunde.'}],one),true);assert.equal(z.rows[0].text,'12 Freunde.');
 });
@@ -50,4 +50,36 @@ test('one-letter substitutions in real words and non-Latin text are review-only,
  for(const [a,b] of [['Wir fahren morgen.','Wir fahren morden.'],['\u6211\u4eec\u53bb\u5317\u8fb9\u7684\u95e8','\u6211\u4eec\u53bb\u4e1c\u8fb9\u7684\u95e8']]){
   const p=M.plan([row(1,2,a)],[row(1,2,b)]),batch=M.batches(p.rows)[0];assert.equal(M.apply(p.rows,[{id:0,decision:'support',text:b}],batch),true);assert.equal(p.rows[0].text,a);assert.ok(p.rows[0].review);
  }
+});
+
+
+test('real-word insertion/deletion and signed or unit changes retain original; terminal period can be supported',()=>{
+ for(const [a,b] of [['Wir wollen leben.','Wir wollen kleben.'],['Wir wollen kleben.','Wir wollen leben.'],['Temperatur −5 degrees.','Temperatur 5 degrees.'],['− 5 °C','5 °C'],['＋5 °C','-5 °C'],['5 km','5 m'],['5%','5']]){
+  const p=M.plan([row(1,2,a)],[row(1,2,b)]),batch=M.batches(p.rows)[0];assert.ok(M.apply(p.rows,[{id:0,decision:'support',text:b}],batch));assert.equal(p.rows[0].text,a);assert.ok(p.rows[0].review);
+  const q=M.plan([row(1,2,a)],[]),one=M.batches(q.rows,true)[0];assert.ok(M.apply(q.rows,[{id:0,decision:'corrected',text:b}],one));assert.equal(q.rows[0].text,a);
+ }
+ const p=M.plan([row(1,2,'Wir lernen heute')],[row(1,2,'Wir lernen heute.')]),batch=M.batches(p.rows)[0];assert.ok(M.apply(p.rows,[{id:0,decision:'support',text:'Wir lernen heute.'}],batch));assert.equal(p.rows[0].text,'Wir lernen heute.');assert.equal(p.rows[0].review,undefined);
+});
+test('early anchors cannot license late duplicate insertion; later locally coherent anchors can license distinct gap',()=>{
+ const early=[1,5,10,15].map(t=>row(t,t+1,'Matching line '+t));
+ const a=[...early,row(30,31,'Repeat this phrase.')],b=[...early,row(32,33,'Repeat this phrase.')];assert.equal(M.plan(a,b).rows.length,a.length);
+ const later=[40,45,50].map(t=>row(t,t+1,'Later matching line '+t));
+ const delayed=later.map(r=>row(r.start+2,r.end+2,r.text));const p=M.plan([...a,...later],[...b,...delayed.slice(0,2),row(49,50,'A distinct missing phrase.'),delayed[2]]);
+ assert.equal(p.rows.filter(r=>r.reason==='gap').length,1);const gap=p.rows.find(r=>r.reason==='gap');assert.equal(gap.start,47);assert.equal(gap.end,48);assert.equal(gap.text,'A distinct missing phrase.');
+});
+
+
+test('YouTube multi-audio catalog requires exact active association and excludes commentary',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../page/smart-merge.js'),'utf8'),origin='https://www.youtube.com',location={origin,pathname:'/watch',href:origin+'/watch?v=fixture'};
+ function probe(id,groups,available){let listener,result;
+  const raw=[{vssId:'.de',languageCode:'de',name:{simpleText:'German dialogue'},baseUrl:origin+'/api/timedtext?v=fixture&lang=de'},{vssId:'a.de',languageCode:'de',kind:'asr',name:{simpleText:'German auto'},baseUrl:origin+'/api/timedtext?v=fixture&lang=de&kind=asr'},{vssId:'.de2',languageCode:'de',name:{simpleText:'German commentary'},baseUrl:origin+'/api/timedtext?v=fixture&lang=de&name=commentary'}];
+  const player={matches:()=>false,getAudioTrack:()=>({id,languageCode:'de'}),getAvailableAudioTracks:()=>available,getPlayerResponse:()=>({videoDetails:{videoId:'fixture'},captions:{playerCaptionsTracklistRenderer:{captionTracks:raw,audioTracks:groups}}})};
+  const window={fetch(){},postMessage(x){result=x},addEventListener(_,fn){listener=fn}};vm.runInNewContext(source,{URL,window,location,document:{querySelector:()=>player,addEventListener(){}},setTimeout(){},clearTimeout(){}});listener({source:window,origin,data:{dualsub:'smart-merge-catalog',videoId:'fixture',session:'s',requestId:'r',fallback:'de'}});return result;
+ }
+ const groups=[{audioTrackId:'de.dialogue',captionTrackIndices:[0,1,2]},{audioTrackId:'de.commentary',captionTrackIndices:[2]}];
+ const unknown=probe('de.unknown',groups);assert.equal(unknown.associationBlocked,true);assert.equal(unknown.tracks.length,0);
+ const valid=probe('de.dialogue',groups);assert.equal(valid.associationBlocked,false);assert.equal(valid.tracks.length,2);assert.ok(valid.tracks.every(t=>!t.label.includes('commentary')));
+ const commentary=probe('de.commentary',groups);assert.equal(commentary.associationBlocked,true);assert.equal(commentary.tracks.length,0);
+ const missing=probe('de.dialogue',[],[{id:'de.dialogue'},{id:'de.commentary'}]);assert.equal(missing.associationBlocked,true);assert.equal(missing.tracks.length,0);
 });

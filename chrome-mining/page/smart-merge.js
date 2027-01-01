@@ -17,10 +17,15 @@
       const audio=player.getAudioTrack?.();
       const audioLanguage=baseLanguage(audio?.languageCode||audio?.getLanguageCode?.()||audio?.id?.split('.')[0]||'');
       const audioId=bounded(audio?.id,150),language=audioLanguage||baseLanguage(fallback);if(!language)return null;
-      const activeAudio=Array.isArray(list?.audioTracks)&&audioId?list.audioTracks.find(t=>t.audioTrackId===audioId||t.id===audioId):null;
-      const indices=Array.isArray(activeAudio?.captionTrackIndices)?new Set(activeAudio.captionTrackIndices):null;
+      const audioTracks=Array.isArray(list?.audioTracks)?list.audioTracks:[],available=player.getAvailableAudioTracks?.();
+      const multi=audioTracks.length>1||Array.isArray(available)&&available.length>1;
+      const matches=audioId?audioTracks.filter(t=>t.audioTrackId===audioId||t.id===audioId):[];
+      const activeAudio=matches.length===1?matches[0]:null;
+      const indices=Array.isArray(activeAudio?.captionTrackIndices)&&activeAudio.captionTrackIndices.every(i=>Number.isInteger(i)&&i>=0&&i<raw.length)?new Set(activeAudio.captionTrackIndices):null;
+      const nonDialogue=t=>/commentary|kommentar|audiodescription|audio description|h[oö]rfilm|descriptive audio/i.test([typeof t?.name==='string'?t.name:visibleName(t?.name),typeof t?.displayName==='string'?t.displayName:visibleName(t?.displayName),t?.kind,t?.vssId,t?.audioTrackId,t?.id].filter(Boolean).join(' '));
+      let associationBlocked=multi&&(!indices||!audioLanguage)||audioTracks.some(t=>t?.audioTrackId||t?.id)&&(!activeAudio||!indices)||nonDialogue(audio)||nonDialogue(activeAudio);
       const tracks=[];for(const [i,t] of raw.entries()){
-        if(indices&&!indices.has(i))continue;
+        if(associationBlocked||indices&&!indices.has(i)||nonDialogue(t))continue;
         if(baseLanguage(t?.languageCode)!==language||typeof t.baseUrl!=='string')continue;
         let url;try{url=new URL(t.baseUrl)}catch{continue}
         if(url.origin!==origin||url.pathname!=='/api/timedtext'||url.username||url.password||url.searchParams.get('v')!==videoId||url.searchParams.has('tlang')||baseLanguage(url.searchParams.get('lang'))!==language)continue;
@@ -28,8 +33,9 @@
         url.searchParams.set('fmt','json3');
         tracks.push({key,label:visibleName(t.name)||t.languageCode+(t.kind==='asr'?' (auto-generated)':''),auto:t.kind==='asr',lang:language,url:url.href});
       }
-      const title=bounded(response.videoDetails.title,250),audioKey=JSON.stringify([audioLanguage,audioId,language]);
-      return {videoId,audioKey,audioLanguage,language,title,tracks};
+      if(!tracks.length&&(multi||indices||raw.some(nonDialogue)))associationBlocked=true;
+      const title=bounded(response.videoDetails.title,250),audioKey=JSON.stringify([audioLanguage,audioId,language,!!associationBlocked,indices?[...indices].sort((a,b)=>a-b):null]);
+      return {videoId,audioKey,audioLanguage,language,title,tracks,associationBlocked:!!associationBlocked};
     }catch{return null}
   }
   let session=null,watchTimer=null;const jobs=new Map();
@@ -53,7 +59,7 @@
       const context=playerContext(d.fallback);if(!context){post('smart-merge-catalog-result',d,{status:'unavailable'});return}
       if(session?.session!==d.session){stop();session={...d,audioKey:context.audioKey}}
       else if(session.audioKey!==context.audioKey){post('smart-merge-invalidated',d);stop();return}
-      monitor();post('smart-merge-catalog-result',d,{status:'ok',audioKey:context.audioKey,audioLanguage:context.audioLanguage,language:context.language,title:context.title,tracks:context.tracks.map(({url,...t})=>t)});return;
+      monitor();post('smart-merge-catalog-result',d,{status:'ok',audioKey:context.audioKey,audioLanguage:context.audioLanguage,language:context.language,title:context.title,associationBlocked:context.associationBlocked,tracks:context.tracks.map(({url,...t})=>t)});return;
     }
     if(d.dualsub!=='smart-merge-fetch'||session?.session!==d.session||jobs.size>=2||jobs.has(d.requestId))return;
     const context=playerContext(session.fallback),t=context?.tracks.find(x=>x.key===d.key);
