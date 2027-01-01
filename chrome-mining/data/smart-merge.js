@@ -49,10 +49,10 @@
     return clean(rows);
   }
   const identity=t=>String(t||'').normalize('NFC').replace(/\s+/gu,' ').trim();
-  function anchors(rows){const map=new Map();for(const r of rows){const t=identity(r.text);if(t.length<8)continue;map.set(t,map.has(t)?null:r)}return map}
+  function anchors(rows){const map=new Map();for(let index=0;index<rows.length;index++){const r=rows[index],t=identity(r.text);if(t.length<8)continue;map.set(t,map.has(t)?null:{row:r,index})}return map}
   function alignment(a,b){
     const left=anchors(a),right=anchors(b),samples=[];
-    for(const [text,x] of left){const y=right.get(text);if(x&&y&&Math.abs(x.start-y.start)<=10&&Math.abs((x.end-x.start)-(y.end-y.start))<=.7)samples.push({d:x.start-y.start,t:x.start,source:y.start})}
+    for(const [text,l] of left){const r=right.get(text);if(!l||!r)continue;const x=l.row,y=r.row;if(Math.abs(x.start-y.start)<=10&&Math.abs((x.end-x.start)-(y.end-y.start))<=.7)samples.push({d:x.start-y.start,t:x.start,source:y.start,leftIndex:l.index,rightIndex:r.index})}
     if(samples.length<3)return {offset:0,confident:false};
     const ranked=samples.map(x=>x.d).sort((a,b)=>a-b),mid=ranked[Math.floor(ranked.length/2)],inliers=samples.filter(x=>Math.abs(x.d-mid)<=.18),spread=Math.max(...inliers.map(x=>x.t))-Math.min(...inliers.map(x=>x.t));
     const confident=inliers.length>=3&&inliers.length>=samples.length*.8&&spread>=6;return {offset:confident?mid:0,confident,anchors:samples.sort((a,b)=>a.source-b.source)};
@@ -93,16 +93,33 @@
     // A wide supporting cue must not be copied to each narrower primary cue.
     // If the local overlap bound is exhausted, use the primary alone rather
     // than failing the entire video or performing unbounded comparison work.
-    let i=0,j=0;const groups=[],owner=new Map(),clearGap=insidePrimaryGap(a);
+    let i=0,j=0;const groups=[],owner=new Map(),clearGap=insidePrimaryGap(a),insertedGapEnd=new Map();
+    // Resolve unique exact, timing-corroborated one-to-one anchors before
+    // connecting intervals. Even slight overlapping edges could otherwise
+    // chain an entire sequence into an overwide component and hide its one
+    // actual discrepancy. Crossing anchors are not trustworthy boundaries.
+    const resolved=align.anchors?.filter((x,k,samples)=>{
+      if(Math.abs(x.d)<=.18||(align.confident&&Math.abs(x.d-align.offset)<=.18))return true;
+      // A film edit can invalidate a global shift. Corroborate a locally
+      // stable exact pair with two nearby ordered anchors instead.
+      const same=a=>a&&Math.abs(a.source-x.source)<=15&&Math.abs(a.d-x.d)<=.18;
+      return [samples[k-2],samples[k-1],samples[k+1],samples[k+2]].filter(same).length>=2;
+    })||[];
+    const ordered=resolved.every((x,k)=>k===0||x.leftIndex>resolved[k-1].leftIndex);
+    const resolvedPrimary=new Set(ordered?resolved.map(x=>x.leftIndex):[]),resolvedSupport=new Set(ordered?resolved.map(x=>x.rightIndex):[]);
     const adjusted=b.map((r,k)=>{const proven=localOffset(align,r),offset=proven??0;return {...r,sourceIndex:k,locallyAligned:proven!==null,start:r.start+offset,end:r.end+offset,...(r.words?{words:r.words.map(w=>({...w,time:w.time+offset}))}:{})}}).sort((a,b)=>a.start-b.start||a.sourceIndex-b.sourceIndex);
     const sameText=new Map();for(const r of a){const key=norm(r.text);if(!sameText.has(key))sameText.set(key,[]);sameText.get(key).push(r.start)}
     function nearbyDuplicate(x){const times=sameText.get(norm(x.text))||[];let lo=0,hi=times.length;while(lo<hi){const mid=(lo+hi)>>1;if(times[mid]<x.start-10)lo=mid+1;else hi=mid}return lo<times.length&&times[lo]<=x.end+10}
     for(const x of adjusted){
+      if(resolvedSupport.has(x.sourceIndex))continue;
       while(i<a.length&&a[i].end<=x.start+.06)i++;
       const hits=[];for(j=i;j<a.length&&a[j].start<x.end-.06;j++){
         if(j-i>64)return {align:{...align,confident:false},rows:out.slice(0,a.length)};if(Math.min(a[j].end,x.end)-Math.max(a[j].start,x.start)>.08)hits.push(j);
       }
       if(hits.length){
+        // A nonmatching cue that straddles an anchor is ambiguous; never clip
+        // it to guess which of its words belong to another primary interval.
+        if(hits.some(h=>resolvedPrimary.has(h)))continue;
         // Connected overlapping components: group split/merged cues before
         // deciding on alternatives. No supporting cue can be assigned twice.
         const existing=[...new Set(hits.map(h=>owner.get(h)).filter(Boolean))];
@@ -114,7 +131,7 @@
         // Missing captions require several reliable matching timing anchors and
         // must fit wholly in a genuine gap. Use only a source cue's own time.
         if(hits.length===0&&x.locallyAligned&&!nearbyDuplicate(x)&&x.start>=0&&x.end>x.start&&clearGap(x.start,x.end))
-          {const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
+          {const key=identity(x.text);if((insertedGapEnd.get(key)??-Infinity)>x.start)continue;insertedGapEnd.set(key,x.end);const {sourceIndex,locallyAligned,...supportRow}=x;out.push({id:a.length+sourceIndex,primary:null,support:x.text,reason:'gap',supportRow,start:x.start,end:x.end,text:x.text})};
     }
     for(const group of groups){
       if(group.merged||group.primary.size>64||group.support.length>64)continue;
@@ -126,11 +143,19 @@
       }
       const parts=hits.map(h=>a[h].text.match(/\S+/gu)||[]),tokens=text.match(/\S+/gu)||[],joined=parts.flat();
       if(equivalent(joined.join(' '),text))continue;
-      // Only a single wide supporting cue may be partitioned, and then only
-      // if almost all corresponding tokens agree. More complicated alignment
-      // is not an actionable alternative; retain every original automatically.
-      let diffs=0;const sameLength=rows.length===1&&joined.length===tokens.length&&tokens.length&&joined.every((t,k)=>norm(t)===norm(tokens[k])||++diffs<=2);
-      if(sameLength){let cursor=0;for(let k=0;k<hits.length;k++){const h=hits[k];out[h].support=tokens.slice(cursor,cursor+parts[k].length).join(' ');out[h].reason='split';cursor+=parts[k].length}}
+      // Preserve the existing one-wide-cue path. For a many-to-many split,
+      // equal token counts alone are insufficient: demand substantial exact
+      // agreement, consecutive nonoverlapping primary cues, and temporal
+      // overlap for every source span attributed to a primary cue.
+      let diffs=0;const sameLength=joined.length===tokens.length&&tokens.length&&joined.every((t,k)=>norm(t)===norm(tokens[k])||++diffs<=2);
+      const safeRegroup=()=>{
+        if(rows.length===1)return true;
+        if(tokens.length-diffs<4||diffs/tokens.length>.2||hits.some((h,k)=>k>0&&(h!==hits[k-1]+1||a[h].start<a[hits[k-1]].end-.08)))return false;
+        const owners=rows.flatMap(r=>(r.text.match(/\S+/gu)||[]).map(()=>r));
+        if(owners.length!==tokens.length)return false;
+        let at=0;for(let k=0;k<hits.length;k++){const p=a[hits[k]],candidate=tokens.slice(at,at+parts[k].length).join(' ');if(!safeAutomatic(p.text,candidate,candidate))return false;for(let n=0;n<parts[k].length;n++){const q=owners[at++];if(Math.min(p.end,q.end)-Math.max(p.start,q.start)<=.08)return false}}return true;
+      };
+      if(sameLength&&safeRegroup()){let cursor=0;for(let k=0;k<hits.length;k++){const h=hits[k];out[h].support=tokens.slice(cursor,cursor+parts[k].length).join(' ');out[h].reason='split';cursor+=parts[k].length}}
     }
     return {align,rows:out.sort((x,y)=>x.start-y.start||x.id-y.id)};
   }

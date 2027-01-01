@@ -207,3 +207,30 @@ test('current correct dialogue survives an adjacent conflicting supporting varia
  const legacy=[...p.rows,{id:a.length+2,start:bad.start,end:bad.end,text:bad.text,primary:bad},{id:a.length+3,start:good.start,end:good.end,text:good.text,primary:good}].sort((a,b)=>a.start-b.start);assert.deepEqual(M.pruneCachedGaps(legacy,a).map(r=>r.text),[a[0].text,a[1].text,a[2].text,good.text,a[3].text,a[4].text]);
  legacy.find(r=>r.text===bad.text).review={resolved:true};assert.equal(M.pruneCachedGaps(legacy,a).length,legacy.length);
 });
+
+test('corroborated exact anchors break a continuous overlap chain without suppressing a real discrepancy',()=>{
+ const a=Array.from({length:72},(_,i)=>row(i,i+1,`Synthetic label ${i}.`));
+ const b=a.map((r,i)=>row(i+.2,i+1.2,i===30?'Different label 30.':r.text));
+ const p=M.plan(a,b);assert.equal(p.align.confident,true);
+ assert.deepEqual(M.materialize(p.rows),a);assert.deepEqual(M.batches(p.rows).flat().map(x=>[x.id,x.support]),[[30,'Different label 30.']]);
+ const batch=M.batches(p.rows)[0];assert.ok(M.apply(p.rows,[{id:30,decision:'support',text:batch[0].support}],batch));assert.deepEqual(M.materialize(p.rows),a);
+});
+test('many-to-many regrouping exposes safe punctuation only, with each source token attributable to its primary span',()=>{
+ const a=[row(1,2,'Wir bleiben'),row(2,3,'hier und gehen.'),row(3,4,'Weiter ins Tal')];
+ const b=[row(1,2.6,'Wir bleiben hier'),row(2.6,4,'und gehen. Weiter ins Tal.')];
+ const p=M.plan(a,b),batch=M.batches(p.rows)[0];assert.deepEqual(batch,[{id:2,primary:'Weiter ins Tal',support:'Weiter ins Tal.'}]);
+ assert.ok(M.apply(p.rows,[{id:2,decision:'support',text:'Weiter ins Tal.'}],batch));assert.deepEqual(M.materialize(p.rows),[a[0],a[1],row(3,4,'Weiter ins Tal.')]);
+ // This segmentation leaves the first two primary tokens with no time overlap
+ // with their supposed supporting source. Decline even perfect aggregate text.
+ // Equal counts with a changed lexical term are also not sufficient.
+ const changes=[row(1,2.6,'Wir bleiben hier'),row(2.6,4,'und gehen. Weiter ins Talweg.')];
+ assert.deepEqual(M.batches(M.plan(a,changes).rows),[]);
+ assert.deepEqual(M.materialize(M.plan(a,changes).rows),a);
+ const sourceEarly=[row(1,2.6,'Wir bleiben hier und gehen. Weiter ins'),row(2.6,4,'Tal.')];
+ assert.deepEqual(M.batches(M.plan(a,sourceEarly).rows),[]);
+});
+test('overlapping identical support-only gaps are not inserted twice; adjacent distinct gaps survive',()=>{
+ const a=[row(1,2,'First distinct anchor.'),row(5,6,'Second distinct anchor.'),row(10,11,'Third distinct anchor.'),row(15,16,'Fourth distinct anchor.')];
+ const b=[...a.slice(0,2),row(7,7.8,'Missing phrase.'),row(7.5,8.0,'Missing phrase.'),row(8,8.5,'Another statement.'),...a.slice(2)];
+ const p=M.plan(a,b);assert.deepEqual(p.rows.filter(r=>r.reason==='gap').map(r=>[r.start,r.end,r.text]),[[7,7.8,'Missing phrase.'],[8,8.5,'Another statement.']]);
+});
