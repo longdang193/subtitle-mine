@@ -102,6 +102,8 @@ internal data class StudyTick(
     /** The picked lines to practice ([LinePractice]), or null. */
     val practice: LinePracticeList? = null,
     val englishSenseGroups: Boolean = false,
+    /** Translation slices can exist even when natural sentence grouping is disabled. */
+    val naturalSubtitlesEnabled: Boolean = true,
 )
 
 /**
@@ -564,7 +566,7 @@ internal class StudyPlaybackDriver {
             StudyPlayMode.LISTEN_FIRST -> if (tick.settings.listenFirstReplay) listenAgain(tick, line) else StudyAction.Pause
             StudyPlayMode.PAUSE_AFTER_LINE, StudyPlayMode.DICTATION -> StudyAction.Pause
             StudyPlayMode.PAUSE_AFTER_SENTENCE ->
-                StudyAction.Pause.takeIf { pauseReplay || tick.segments[line].endsStudySentence() }
+                StudyAction.Pause.takeIf { pauseReplay || !tick.naturalSubtitlesEnabled || tick.segments[line].endsStudySentence() }
             StudyPlayMode.NEW_WORD_LINES -> StudyAction.Pause.takeIf { line in tick.newWordLines || pauseReplay }
             StudyPlayMode.READ_FIRST -> readNext(tick.segments, line + 1) ?: StudyAction.Pause
             StudyPlayMode.REPEAT_LINE -> repeat(tick, line)
@@ -692,7 +694,9 @@ internal class StudyPlaybackDriver {
         entered = segmentId
         handled = segmentId
         clearReplayPause()
-        return StudyAction.Pause.takeIf { mode == StudyPlayMode.NORMAL || mode == StudyPlayMode.NEW_WORD_LINES }
+        return StudyAction.Pause.takeIf {
+            mode == StudyPlayMode.NORMAL || mode == StudyPlayMode.NEW_WORD_LINES || mode == StudyPlayMode.PAUSE_AFTER_SENTENCE
+        }
     }
 
     private fun silence(
@@ -991,6 +995,7 @@ internal class StudyPlaybackRunner(
                 englishSenseGroups =
                     current.captionFormat.storageValue == "sense_groups" &&
                         (current.resolvedSourceLanguage ?: current.sourcePreference).substringBefore('-').equals("en", true),
+                naturalSubtitlesEnabled = current.naturalSubtitlesEnabled,
             )
         if (shadowing.waiting && videoId != shadowingVideo) shadowing.cancel()
         val action = driver.tick(tick)

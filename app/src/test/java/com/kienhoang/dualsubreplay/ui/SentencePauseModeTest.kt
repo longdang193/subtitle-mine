@@ -26,7 +26,9 @@ class SentencePauseModeTest {
         paused: Boolean = false,
         session: String = "one",
         active: Boolean = true,
-    ): StudyAction? = driver.tick(StudyTick("video", ms, session, paused, segments, settings, active = active))
+        natural: Boolean = true,
+    ): StudyAction? =
+        driver.tick(StudyTick("video", ms, session, paused, segments, settings, active = active, naturalSubtitlesEnabled = natural))
 
     @Test
     fun shortRowsPauseOnlyAtTheSentenceEndAndContinueAfterPlay() {
@@ -110,6 +112,45 @@ class SentencePauseModeTest {
             assertEquals(1, stops.size)
             assertTrue(stops.single() in (end - STUDY_PAUSE_LEAD_MS)..end)
         }
+    }
+
+    @Test
+    fun naturalFlowOffPausesAtEachDisplayedLineWithoutRemovingTranslationSlices() {
+        val text = "Ich gehe heute nach Hause. Morgen besuche ich meine Freunde."
+        val words = text.split(' ').mapIndexed { i, word -> SubtitleWord(word, 1000 + i * 400L, 1400 + i * 400L) }
+        val end = words.last().endMs
+        val source = listOf(SubtitleSegment(0, 1000, end, text, words = words))
+        val displayed = captionDisplaySegments(source, CaptionFormat.SHORT_PHRASES, natural = false)
+        assertEquals(2, displayed.size)
+        assertTrue(displayed.all { it.sentence?.text == text })
+        val driver = StudyPlaybackDriver()
+        val stops = (1000L..end step 33).filter { at(driver, it, displayed, natural = false) == StudyAction.Pause }
+        assertEquals(2, stops.size)
+        displayed.zip(stops).forEach { (row, stop) ->
+            assertTrue(stop in (row.endMs - STUDY_PAUSE_LEAD_MS)..row.endMs)
+        }
+    }
+
+    @Test
+    fun lateExplicitReplayPausesOnceEvenOnAnInteriorSentenceRow() {
+        val short =
+            withSentenceSlices(
+                "Ich gehe heim.",
+                listOf(SubtitleSegment(1, 1000, 1500, "Ich"), SubtitleSegment(2, 1500, 2400, "gehe heim.")),
+            )
+        val explicit = setting.copy(pauseAfterReplay = true)
+        val driver = StudyPlaybackDriver()
+        driver.learnerSeek(1000)
+        assertEquals(StudyAction.Pause, at(driver, 1450, short, explicit))
+        assertNull(at(driver, 1470, short, explicit, paused = true))
+        assertNull(at(driver, 1470, short, explicit))
+        assertNull(at(driver, 1600, short, explicit))
+        assertEquals(StudyAction.Pause, at(driver, 2300, short, explicit))
+        assertNull(at(driver, 1450, short, explicit, session = "manual-seek"))
+
+        val disabled = StudyPlaybackDriver()
+        disabled.learnerSeek(1000)
+        assertNull(at(disabled, 1450, short))
     }
 
     @Test
