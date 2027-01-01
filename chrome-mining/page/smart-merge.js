@@ -87,12 +87,14 @@
   // Ordinary hook invokes this only for its validated, successfully received
   // caption text. Recheck exact provenance in the current player before use.
   // Suppress only our own target/restoration responses, not unrelated user CC.
-  window.SubtitleMineObserveCaption=(url,text,proof)=>{
+  window.SubtitleMineObserveCaption=(url,text,proof,order)=>{
     const context=playerContext(url.searchParams.get('lang'));syncObserved(context);
-    if(!context||!proof||proof.audioKey!==context.audioKey||typeof text!=='string'||text.length>limit)return false;
+    if(!context||!proof||proof.audioKey!==context.audioKey||typeof text!=='string'||text.length>limit||!Number.isSafeInteger(order)||order<1)return false;
     const t=context.tracks.find(x=>x.key===proof.trackKey);
     if(!t||!matchesAdvertised(url,new URL(t.url)))return false;
-    observedTracks.delete(t.key);observedTracks.set(t.key,{binding:trackBinding(new URL(t.url)),text});while(observedTracks.size>2||[...observedTracks.values()].reduce((n,r)=>n+r.text.length,0)>limit)observedTracks.delete(observedTracks.keys().next().value);
+    const binding=trackBinding(new URL(t.url)),previous=observedTracks.get(t.key);
+    if(!previous||previous.binding!==binding||previous.order<=order){observedTracks.delete(t.key);observedTracks.set(t.key,{binding,text,order});while(observedTracks.size>2||[...observedTracks.values()].reduce((n,r)=>n+r.text.length,0)>limit)observedTracks.delete(observedTracks.keys().next().value)}
+    else text=previous.text;
     const capture=nativeCapture;
     if(!capture||context.videoId!==capture.videoId||context.audioKey!==capture.audioKey)return false;
     if(capture.stage==='reading'&&t.key===capture.key){if(sameContext(capture)&&selectionMatches(nativeSelection(capture.player),t.selector))capture.resolve(text);else capture.reject?.(Error('track_empty'));return true}
