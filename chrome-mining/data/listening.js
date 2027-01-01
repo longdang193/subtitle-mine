@@ -62,6 +62,15 @@
       a.offset<b.offset&&a.offset+a.text.length<=b.offset&&
       !a.sentence.slice(a.offset+a.text.length,b.offset).trim();
   }
+  function replayIndex(cues,index,listeningMode){
+    if(!Number.isInteger(index)||index<0||index>=cues.length)return -1;
+    if(listeningMode==='sentence'){
+      // The visible panel intentionally retains only three spoken chunks.
+      // Replay follows the whole source occurrence, independent of that cap.
+      while(index>0&&sameSentence(cues[index-1],cues[index]))index--;
+    }
+    return index;
+  }
   function createPanel(){
     let track=null,first=-1,last=-1,enabled=false;
     function reset(){track=null;first=-1;last=-1;enabled=false}
@@ -76,5 +85,5 @@
     }
     return {sample,reset};
   }
-  globalThis.SubtitleMineListening={mode,plan,create,nextAfter,createPanel};
+  globalThis.SubtitleMineListening={mode,plan,create,nextAfter,createPanel,replayIndex};
 })();

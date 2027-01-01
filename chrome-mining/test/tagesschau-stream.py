@@ -168,6 +168,10 @@ with tempfile.TemporaryDirectory(prefix='subtitle-tagesschau-') as tmp:
             page.wait_for_function("document.querySelector('#third video').paused&&document.querySelector('.sm-listening-state').textContent.startsWith('Paused after sentence')")
             assert 5<=page.evaluate("document.querySelector('#third video').currentTime")<5.35
             assert line.inner_text()=='ist neu.'
+            page.keyboard.press('Control+Space')
+            page.wait_for_function("!document.querySelector('#third video').paused&&!document.querySelector('#third video').seeking&&document.querySelector('.sm-line').textContent==='Das dritte Video'")
+            page.wait_for_function("document.querySelector('#third video').paused&&document.querySelector('.sm-listening-state').textContent.startsWith('Paused after sentence')")
+            assert 5<=page.evaluate("document.querySelector('#third video').currentTime")<5.35
             listen.press('Home');listen.press('ArrowDown')
             page.wait_for_function("document.activeElement.id==='subtitle-mine-bar'")
             seek('third',10.7,'Erste Stimme.')

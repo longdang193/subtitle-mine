@@ -9,6 +9,7 @@
   let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null, listeningDisconnected=false;
   let trackText=null, captionTimer=null, ccDeadline=0, ccUserTouched=false, selection=null;
   let observedPlayer=null, adObserver=null, boundaryTimer=null, adWasShowing=false;
+  let replayRequest=null,replayHint=null;
   const site=SubtitleMineSites.site(location.href), youtube=site==='youtube';
   const streams=globalThis.SubtitleMineStreams;
   const translation=SubtitleMineTranslationUI.create(translationState,()=>transcript?.translationChanged());
@@ -161,7 +162,7 @@
       preferenceSaving=false;applyNativeCaptionPreference(showNativeCaptions);
     }
   }
-  function clearListeningPlan(){listeningPlan=null;listening.reset();sentencePanel.reset();listeningHeld=null}
+  function clearListeningPlan(){replayRequest=null;listeningPlan=null;listening.reset();sentencePanel.reset();listeningHeld=null}
   function setListeningPlan(raw){
     clearListeningPlan();
     if(raw?.length)listeningPlan=SubtitleMineListening.plan(raw,cues);
@@ -169,7 +170,8 @@
   function resetListening(){listening.reset();sentencePanel.reset();listeningHeld=null}
   function applyListeningMode(value){
     const mode=SubtitleMineListening.mode(value);
-    if(listeningMode!==mode){listeningMode=mode;resetListening()}
+    if(listeningMode!==mode){replayRequest=null;listeningMode=mode;resetListening()}
+    if(replay)replay.title=mode==='sentence'?'Replay current sentence (Ctrl+Space)':'Replay subtitle (Ctrl+Space)';
     if(listeningControl){listeningControl.value=mode;listeningControl.disabled=!listeningReady;refresh()}
   }
   chrome.storage.onChanged.addListener((changes,area)=>{
@@ -206,6 +208,7 @@
     if(!listeningNote)return;
     let message='';
     if(listeningDisconnected)message='Listening disconnected. Refresh this tab.';
+    else if(replayRequest)message=listeningMode==='sentence'?'Replaying sentence\u2026':'Replaying subtitle\u2026';
     else if(listeningMode!=='off'){
       if(listeningHeld!==null)message='Paused after '+(listeningMode==='chunk'?'chunk':'sentence')+' · Space to resume';
       else if(valid&&streamMode==='fragment')message='Listening pauses need timed subtitles; live fragments have no reliable end time.';
@@ -278,6 +281,32 @@
       refresh(false);
     },Math.max(1,delay+(boundary===listeningDeadline?2:10)));
   }
+  function awaitingReplay(valid,time,event){
+    const request=replayRequest;
+    if(!request)return false;
+    if(!valid||request.video!==playerVideo||request.cues!==cues||request.mode!==listeningMode||
+      ['loadedmetadata','ended'].includes(event)){
+      replayRequest=null;cancelBoundary();return false;
+    }
+    const seekEvent=event==='seeking'||event==='seeked';
+    if((time>=request.time&&time-request.time<=.1)||(seekEvent&&Math.abs(time-request.time)<=.1)){
+      replayRequest=null;cancelBoundary();resetListening();
+      // A held sentence stays silent until a delayed native seek actually
+      // reaches its start. Never play the following sentence while waiting.
+      playback(false);return false;
+    }
+    if(seekEvent){replayRequest=null;cancelBoundary();return false} // another seek superseded replay
+    if(performance.now()>=request.expires){
+      replayRequest=null;cancelBoundary();announce('Replay did not reach the subtitle. Retry or seek using the player.',true);return false;
+    }
+    // A native seek may acknowledge the command before moving the media
+    // clock. Until that happens, don't arm a pause at the old cue or choose
+    // the next sentence while a second replay gesture arrives.
+    if(boundaryTimer===null)boundaryTimer=setTimeout(()=>{
+      boundaryTimer=null;refresh();
+    },Math.max(1,request.expires-performance.now()));
+    return true;
+  }
   function refresh(reschedule=true){
     if(!panel)return;
     const current=video(),id=watchId(),ad=adShowing(),fullscreen=document.fullscreenElement;
@@ -298,6 +327,7 @@
     const valid=liveContext({current,id,ad,fullscreen}),previousCues=cues;
     if(valid&&!youtube&&!playerVideo.seeking)syncStream();
     const time=playerVideo?.currentTime;
+    if(awaitingReplay(valid,time,reschedule?.type)){listeningStatus(valid);return}
     let listeningDeadline;
     if(listeningMode!=='off'){
       const resetClock=['seeking','seeked','loadedmetadata','ended'].includes(reschedule?.type);
@@ -329,6 +359,7 @@
     const unavailable=!valid||!cues.length;
     const cannotSeek=unavailable||streamMode==='fragment'||site==='disney';
     for(const b of [previous,next,replay])if(b.disabled!==cannotSeek)b.disabled=cannotSeek;
+    if(replayHint.hidden!==cannotSeek)replayHint.hidden=cannotSeek;
     if(unavailable||playerVideo.paused||streamMode==='fragment')cancelBoundary();
     else if(reschedule!==false)scheduleBoundary(index,playing,time,listeningDeadline);
     translation.update(false,translationState(valid));transcript?.update(false,transcriptState(valid));
@@ -371,15 +402,33 @@
     if(!liveContext())return;
     streams.playback(site,playerVideo,!(toggle&&!playerVideo.paused)).catch(()=>announce('Use the player to resume playback.',true));
   }
-  function seek(step){
-    if(!liveContext()||!cues.length||streamMode==='fragment'||site==='disney')return;
-    const index=listeningHeld!==null?Math.min(cues.length-1,Math.max(0,heldListeningIndex()+Math.sign(step))):DualSub.stepLine(cues,playerVideo.currentTime,step);
+  function canSeek(){
+    return !!panel&&!panel.hidden&&!!liveContext()&&!!cues.length&&streamMode!=='fragment'&&site!=='disney';
+  }
+  function seekIndex(index,replaying=false){
     if(index<0)return;
-    resetListening();
+    cancelBoundary();replayRequest=null;
+    if(!replaying)resetListening();
+    if(replaying)replayRequest={video:playerVideo,cues,mode:listeningMode,time:cues[index].start,expires:performance.now()+1500};
     if(!streams.seek(site,playerVideo,cues[index].start)){
-      announce('Seek using the native player.',true);return;
+      replayRequest=null;announce('Seek using the native player.',true);return;
     }
-    playback(false);refresh();
+    if(!replaying)playback(false);
+    refresh();
+  }
+  function replayCurrent(){
+    if(!canSeek())return;
+    // Coalesce separate key presses during an unacknowledged native seek.
+    if(replayRequest&&replayRequest.video===playerVideo&&replayRequest.cues===cues&&
+      replayRequest.mode===listeningMode&&performance.now()<replayRequest.expires)return;
+    const displayed=active>=0&&active<cues.length?active:displayedCaption(true);
+    const index=SubtitleMineListening.replayIndex(cues,displayed<0?0:displayed,listeningMode);
+    seekIndex(index,true);
+  }
+  function seek(step){
+    if(!canSeek())return;
+    const index=listeningHeld!==null?Math.min(cues.length-1,Math.max(0,heldListeningIndex()+Math.sign(step))):DualSub.stepLine(cues,playerVideo.currentTime,step);
+    seekIndex(index);
   }
   function transcriptState(live=!!liveContext()){
     const valid=!!panel&&!panel.hidden&&live&&!(streamMode==='fragment'&&playerVideo.seeking);
@@ -408,7 +457,7 @@
   }
   function transcriptSeek(cue){
     if(!transcriptState().canSeek||!cues.includes(cue))return;
-    resetListening();
+    replayRequest=null;cancelBoundary();resetListening();
     if(!streams.seek(site,playerVideo,cue.start)){announce('Seek using the native player.',true);return}
     // The timestamp performs navigation once, then hands Space back to playback.
     panel.focus({preventScroll:true});
@@ -456,9 +505,11 @@
   function build(){
     panel=node('section');panel.id='subtitle-mine-bar';panel.tabIndex=-1;panel.setAttribute('aria-label','Subtitle Mine');
     const head=node('div','sm-head'),nav=node('div','sm-nav');title=node('span','sm-title','Subtitle Mine');
-    const navButton=(text,label,step)=>{const b=node('button','',text);b.type='button';b.title=label;b.setAttribute('aria-label',label);
-      b.addEventListener('click',e=>{if(e.isTrusted){seek(step);panel.focus({preventScroll:true})}});return b};
-    previous=navButton('‹','Previous subtitle',-1);replay=navButton('↻','Replay subtitle',0);next=navButton('›','Next subtitle',1);
+    const navButton=(text,label,action)=>{const b=node('button','',text);b.type='button';b.title=label;b.setAttribute('aria-label',label);
+      b.addEventListener('click',e=>{if(e.isTrusted){action();panel.focus({preventScroll:true})}});return b};
+    previous=navButton('‹','Previous subtitle',()=>seek(-1));replay=navButton('↻','Replay subtitle',replayCurrent);next=navButton('›','Next subtitle',()=>seek(1));
+    replay.setAttribute('aria-keyshortcuts','Control+Space');
+    replay.title=listeningMode==='sentence'?'Replay current sentence (Ctrl+Space)':'Replay subtitle (Ctrl+Space)';
     nativeCaptionControl=node('input');nativeCaptionControl.type='checkbox';
     nativeCaptionControl.addEventListener('change',saveNativeCaptionPreference);
     const captionSetting=node('label','sm-native-caption');
@@ -484,7 +535,9 @@
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
     status=node('span','sm-status','Ready');status.setAttribute('role','status');
     listeningNote=node('span','sm-listening-state');listeningNote.setAttribute('role','status');
-    const foot=node('div','sm-foot');foot.append(node('span','','Click a word or drag a phrase · Space: play/pause'),listeningNote,status);
+    const foot=node('div','sm-foot'),keys=node('span','','Click a word or drag a phrase · Space: play/pause');
+    replayHint=node('span','',' · Ctrl+Space: replay');replayHint.hidden=true;keys.append(replayHint);
+    foot.append(keys,listeningNote,status);
     panel.append(head,history,line,translationElements.row,foot);draw();
     new ResizeObserver(layoutTranscript).observe(panel);
     panel.addEventListener('pointerdown',e=>{
@@ -530,8 +583,14 @@
     if(e.isTrusted&&e.code==='Space'&&e.repeat&&consumedSpace){consumeKey(e);return}
     if(youtube&&e.isTrusted&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.key?.toLowerCase()==='c'&&watchId()&&
       !e.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false])'))respectCC();
-    if(!e.isTrusted||!panel||panel.hidden||!playerVideo||watchId()!==videoId||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    if(!e.isTrusted||!panel||panel.hidden||!playerVideo||watchId()!==videoId||e.isComposing||e.altKey||e.metaKey||e.shiftKey)return;
     const target=e.target instanceof Element?e.target:null;
+    if(e.ctrlKey){
+      const focused=e.composedPath()[0];
+      if(e.code!=='Space'||e.repeat||document.designMode==='on'||[target,focused].some(el=>el instanceof Element&&
+        (el.isContentEditable||el.closest('input,textarea,select,[role=textbox],[role=searchbox],[contenteditable]:not([contenteditable=false])')))||!canSeek())return;
+      consumeKey(e);replayCurrent();panel.focus({preventScroll:true});return;
+    }
     // A focused timestamp (or navigation button) normally activates on Space.
     // If Listening stopped the video, that would seek/replay instead of resume.
     // Keep Enter for button activation; don't intercept editable controls or words.
@@ -583,7 +642,7 @@
       }
     }
     if(current!==playerVideo){
-      cancelBoundary();resetListening();transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
+      replayRequest=null;cancelBoundary();resetListening();transcriptEpoch++;requestGeneration++;busy=false;drag=null;selection=null;
       if(!youtube){resetStream();ignoredFragment=retiredCaption;cues=[];active=-1;draw()}
       if(panel)announce('Click a word or drag a phrase');
       if(!youtube&&playerVideo?.textTracks)for(const e of ['change','addtrack','removetrack'])playerVideo.textTracks.removeEventListener(e,schedule);

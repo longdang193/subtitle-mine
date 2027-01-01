@@ -91,3 +91,23 @@ test('repeated, overlapping, incomplete and disconnected cues do not bridge sent
   const cjk=SubtitleMine.miningCues([row(0,1,'\u4eca\u65e5'),row(1,2,'\u306f\u6674\u308c\u3002')],'ja');
   assert.deepEqual(cjk.map((_,i)=>panel.sample(cjk,i,true)),[0,0]);
 });
+
+test('replay starts the entire same sentence occurrence only in sentence mode',()=>{
+  const texts=['Earlier.','We','see','a','long','sentence.','We','see','a','long','sentence.','Next.'];
+  const cues=SubtitleMine.miningCues(texts.map((text,i)=>row(i,i+1,text)),'en');
+  const replay=SubtitleMineListening.replayIndex;
+  assert.equal(replay(cues,5,'sentence'),1);
+  assert.equal(replay(cues,10,'sentence'),6);
+  assert.equal(replay(cues,10,'chunk'),10);
+  assert.equal(replay(cues,10,'off'),10);
+  assert.equal(replay(cues,-1,'sentence'),-1);
+  assert.equal(replay([],0,'sentence'),-1);
+  // A cut inside a single raw subtitle follows the mining parser's exact
+  // word-timing anchor, not the raw cue's earlier sentence.
+  const split=SubtitleMine.miningCues([{...row(1,5,'First. We see'),words:[{text:'First.',time:1},{text:'We see',time:4}]},row(5,6,'it.')],'en');
+  assert.equal(split[replay(split,2,'sentence')].start,4);
+  const overlap=SubtitleMineStreams.timeline([row(1,3,'A.'),row(1,4,'B.'),row(4,5,'C.')],'en');
+  assert.equal(overlap[replay(overlap,0,'sentence')].start,1);
+  assert.equal(overlap[replay(overlap,1,'sentence')].start,3);
+  assert.equal(overlap[replay(overlap,1,'chunk')].start,3);
+});

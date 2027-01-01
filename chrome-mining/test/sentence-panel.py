@@ -165,8 +165,8 @@ with tempfile.TemporaryDirectory(prefix='sm-sentence-panel-') as tmp:
                 mode('off');assert len(lines())==1
                 mode('sentence');assert len(lines())==1
                 seek(.7);play();paused(0);page.locator('#subtitle-mine-bar').focus();page.keyboard.press('Space');paused(2);expected([1,2])
-                # Replay seeks into the final chunk and resets history.
-                page.get_by_role('button',name='Replay subtitle').click();paused(2);expected([2])
+                # Sentence replay starts the full sentence and rebuilds the history.
+                page.get_by_role('button',name='Replay subtitle').click();active(1);expected([1]);paused(2);expected([1,2])
                 page.evaluate("history.pushState({},'', '/watch?v=fixture2');document.dispatchEvent(new Event('yt-navigate-finish'))")
                 page.wait_for_function("document.querySelector('.sm-line').textContent.includes('Waiting for YouTube captions')")
                 assert page.locator('.sm-sentence-line').count()==0
