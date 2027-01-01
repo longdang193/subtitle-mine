@@ -56,6 +56,14 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
           page.get_by_role('combobox',name='Supporting track').press('End')
           if expect_failure:wait_error('provider_error')
           else:active()
+        change=page.get_by_role('button',name='Change',exact=True);status_row=page.locator('.sm-merge-status')
+        def collapsed():return status_row.evaluate("e=>e.classList.contains('sm-merge-quiet')&&e.getBoundingClientRect().height<=1")
+        def assert_compact_success():
+          assert collapsed() and change.is_visible() and change.get_attribute('aria-expanded')=='false'
+          assert change.evaluate("e=>!!e.closest('.sm-head-controls')")
+          assert status.evaluate("e=>e.getAttribute('role')==='status'&&!e.closest('[hidden]')") # live announcement stays accessible
+          before=count();change.press('Enter');assert not collapsed() and change.get_attribute('aria-expanded')=='true';assert status_row.evaluate('e=>e.getBoundingClientRect().height>1')
+          assert page.get_by_role('combobox',name='Primary track').is_visible();change.press('Enter');assert collapsed() and change.get_attribute('aria-expanded')=='false';assert count()==before
         retry=page.get_by_role('button',name='Retry',exact=True)
         def wait_error(code):page.wait_for_function("code=>document.querySelector('.sm-merge-note').textContent.includes(code)",arg=code,timeout=30000)
         def set_value(name,value):worker.evaluate("([key,value])=>{globalThis[key]=value}",[name,value])
@@ -102,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
           # A result arriving after a user clears a continuing window cannot
           # be installed or trigger another paid request.
           before=count();start('coverageRetryLateClear');assert count()==before+64
-          set_value('holdAt',before+65);more.click();wait_error('AI-assisted merge');
+          set_value('holdAt',before+65);more.click();wait_error('AI-assisted merge');assert not collapsed();
           for _ in range(60):
             if count()==before+65:break
             page.wait_for_timeout(30)
@@ -136,16 +144,22 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         if '--cache-race-only' in sys.argv:
           competing_cache_regressions();assert not errors,errors;raise SystemExit(0)
         start();assert count()==64 and 630 in calls()[0]['ids'];assert len({i for c in calls() for i in c['ids']})==512
-        assert '512/1206 eligible cues' in status.inner_text() and 'cap reached' in status.inner_text() and 'suggestions only' in status.inner_text();assert '1/1' in coverage.inner_text();assert more.is_visible()
+        assert '512/1206 eligible cues' in status.inner_text() and 'cap reached' in status.inner_text() and 'suggestions only' in status.inner_text();assert '1/1' in coverage.inner_text();assert more.is_visible() and not collapsed() and change.is_visible()
+        if '--compact-status-only' in sys.argv:page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-partial-status.png'))
         assert worker.evaluate("chrome.storage.local.get('subtitleMineSmartMergeCacheV1').then(x=>x.subtitleMineSmartMergeCacheV1?.entries.length??0)")==0
         seek(20.3);page.wait_for_function("document.querySelector('.sm-merge-coverage').textContent.includes('0/1')");assert count()==64
         page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');page.set_viewport_size({'width':1280,'height':900})
-        worker.evaluate('failAt=66');more.click();page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI review: provider_error')",timeout=30000);assert count()==66 and 10 in calls()[64]['ids']
+        worker.evaluate('failAt=66');more.click();page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI review: provider_error')",timeout=30000);assert count()==66 and 10 in calls()[64]['ids'] and not collapsed() and retry.is_visible()
         worker.evaluate('failAt=0');page.get_by_role('button',name='Retry',exact=True).click();active();assert count()==130 and more.is_visible()
-        more.click();active();assert count()==152 and '1206/1206 eligible cues' in status.inner_text();assert not more.is_visible()
+        more.click();active();assert count()==152 and '1206/1206 eligible cues' in status.inner_text();assert not more.is_visible();assert_compact_success()
         ok=[i for c in calls() if not c['fail'] for i in c['ids']];assert len(ok)==1206 and len(set(ok))==1206
         page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('saved locally')")
-        mode.press('Home');mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Cached Smart Merge reused')");assert count()==152
+        mode.press('Home');assert not change.is_visible() and not status_row.is_visible();mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Cached Smart Merge reused')");assert count()==152;assert_compact_success()
+        if '--compact-status-only' in sys.argv:page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-compact-success.png'))
+        page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');assert collapsed()
+        if '--compact-status-only' in sys.argv:
+          page.locator('#subtitle-mine-bar').screenshot(path=str(root/'build'/'smart-merge-compact-success-mobile.png'));assert not errors,errors;print('PASS focused compact success and partial status, keyboard details, responsive layout, visible errors, no additional review requests');raise SystemExit(0)
+        page.set_viewport_size({'width':1280,'height':900})
         # A partial plan is not persisted, and an explicit clear invalidates in-tab continuation without further sends.
         start('coverage2');assert count()==216 and more.is_visible()
         page.get_by_role('button',name='Change',exact=True).click();page.locator('.sm-merge-context summary').click();page.get_by_role('button',name='Clear cached smart subtitles').click();page.wait_for_function("document.querySelector('.sm-merge-cache-note').textContent.includes('cleared')")
@@ -156,5 +170,5 @@ with tempfile.TemporaryDirectory(prefix='sm-coverage-') as tmp:
         page.wait_for_function("document.querySelector('[aria-label=\"CC mode\"]').value==='original'||document.querySelector('.sm-merge-note').textContent.includes('stale_progress')",timeout=15000)
         assert count()==280 and not errors,errors
         stale_retry_regressions();competing_cache_regressions();assert not errors,errors
-        print('PASS Chromium: current-position first, 64-request cap, exact coverage, no seek spend, explicit continuation, retry without duplicate accepted rows, full persistent cache, clear and revision guards.')
+        print('PASS Chromium: current-position first, bounded coverage/Retry, compact active and cached success, visible Change/details, responsive layout, visible partial/progress/errors, full persistent cache, clear and revision guards.')
       finally:ctx.close()
