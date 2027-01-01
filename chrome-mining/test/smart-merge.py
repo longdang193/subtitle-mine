@@ -24,10 +24,10 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
     base=Path(tmp);ext=base/'extension';shutil.copytree(root/'build'/'chrome-mining',ext)
     bg=ext/'background.js';actual=bg.read_text(encoding='utf-8-sig').replace('chrome.runtime.sendNativeMessage','fixtureNative')
     stub='''globalThis.nativeCalls=[];globalThis.fingerprint='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';globalThis.nativeDelay=350;globalThis.nativeFailure='';globalThis.singleCorrection=false;globalThis.nativePending=0;globalThis.maxNativePending=0;
-    function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'corrected',text:i.primary.replace('gelerent','gelernt')}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
+    function fixtureNative(name,payload){nativeCalls.push(payload);if(payload.type==='smart_merge_context')return Promise.resolve({status:'ok',fingerprint});if(payload.type==='smart_merge'){const f=fingerprint,fail=nativeFailure;nativePending++;maxNativePending=Math.max(maxNativePending,nativePending);return new Promise(resolve=>setTimeout(()=>{nativePending--;resolve(fail?{status:fail}:{status:'ok',fingerprint:f,items:payload.items.map(i=>singleCorrection&&!i.support&&i.primary.includes('gelerent')?{id:i.id,decision:'review',text:i.primary}:({id:i.id,decision:i.support?'support':'primary',text:i.support||i.primary}))})},nativeDelay))}return Promise.resolve({status:'ok'})}
     '''
     bg.write_text(stub+actual,encoding='utf-8');media=base/'fixture.mp4'
-    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];version=0
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=0x203433:s=320x180:r=30','-t','22','-c:v','libx264','-pix_fmt','yuv420p',str(media)],check=True);data=media.read_bytes();requests=[];held_routes=[];version=0
     with sync_playwright() as pw:
       ctx=pw.chromium.launch_persistent_context(str(base/'profile'),channel='chromium',headless=True,args=['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1280,'height':900})
       try:
@@ -41,7 +41,10 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
               a,b=rng[6:].split('-');a=int(a or 0);b=min(int(b or len(data)-1),len(data)-1);r.fulfill(status=206,content_type='video/mp4',headers={'Accept-Ranges':'bytes','Content-Range':f'bytes {a}-{b}/{len(data)}'},body=data[a:b+1])
             else:r.fulfill(status=200,content_type='video/mp4',headers={'Accept-Ranges':'bytes'},body=data)
           elif '/api/timedtext?' in u:
-            params=parse_qs(urlsplit(u).query);rows=list(alt_rows if params.get('kind')==['asr'] else base_rows)
+            params=parse_qs(urlsplit(u).query)
+            if params.get('tlang')==['en']:
+              held_routes.append(r);return
+            rows=list(alt_rows if params.get('kind')==['asr'] else base_rows)
             if version and params.get('kind')==['asr']:rows[-1]=(16150,17650,'Frau Winterfels steht hier.')
             if params.get('v')==['fixture2']:rows=[(1000+i*500,1450+i*500,'Wir kommen am '+('Osttor.' if params.get('kind')==['asr'] else 'Nordtor.')) for i in range(24)]
             r.fulfill(status=200,content_type='application/json',body=json.dumps(track(rows)))
@@ -55,10 +58,12 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         def active(cached=False):page.wait_for_function("cached=>document.querySelector('.sm-merge-note').textContent.includes(cached?'Cached Smart Merge reused':'Smart Merge active')",arg=cached,timeout=15000)
         seek(12.2);assert 'gelerent' in line.inner_text();assert mode.input_value()=='original' and paid()==0
         mode.select_option('merge');page.wait_for_timeout(300);assert mode.input_value()=='original' and paid()==0
-        mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')",timeout=5000);assert 'gelerent' in line.inner_text();active();assert 'gelernt' in line.inner_text();assert paid()==1
+        translation=page.get_by_role('combobox',name='Translation',exact=True);translation.press('Home');translation.press('ArrowDown');translation.press('ArrowDown');page.wait_for_function("document.querySelector('.sm-translation-text').textContent.includes('Loading site translation')");assert len(held_routes)==1
+        mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('AI-assisted merge')",timeout=5000);assert 'gelerent' in line.inner_text();active();assert 'gelernt' in line.inner_text();assert paid()==1;assert 'No matching site translation' in page.locator('.sm-translation-text').inner_text()
+        held_routes[0].fulfill(status=200,content_type='application/json',body=json.dumps(track([(12000,13500,'We learned a lot.')])));page.wait_for_timeout(150)
         seek(7.5);assert line.inner_text()=='Bring die Karte mit.'
         seek(14.2);assert 'Nordtor' in line.inner_text();page.get_by_role('button',name='Review changes (2)').click();page.set_viewport_size({'width':390,'height':844});assert page.locator('#subtitle-mine-bar').evaluate('e=>e.scrollWidth<=e.clientWidth+1');page.screenshot(path=str(root/'build'/'smart-merge-mobile.png'));page.set_viewport_size({'width':1280,'height':900});page.get_by_role('combobox',name='Uncertain caption').press('Home');page.get_by_role('button',name='Replay region').click();page.wait_for_function("actions.some(a=>a[0]==='seek'&&a[1]===14)");page.evaluate("v.pause()");page.get_by_role('button',name='Supporting: Wir kommen am Osttor.').click();page.get_by_role('button',name='Accept selected or edited').click();assert 'Osttor' in line.inner_text()
-        mode.press('Home');assert 'Nordtor' in line.inner_text();mode.press('End');active(True);assert paid()==1 and 'Osttor' in line.inner_text()
+        mode.press('Home');assert 'Nordtor' in line.inner_text();seek(12.2);page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='We learned a lot.'");assert len(held_routes)==1;translation.press('Home');seek(14.2);mode.press('End');active(True);assert paid()==1 and 'Osttor' in line.inner_text()
         # Model fingerprint and supporting text content independently invalidate cache.
         mode.press('Home');worker.evaluate("fingerprint='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'");mode.press('End');active();assert paid()==2
         mode.press('Home');version=1;mode.press('End');active();assert paid()==3
@@ -80,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         page.evaluate("const old=p.getPlayerResponse;p.getPlayerResponse=()=>{const r=old();r.captions.playerCaptionsTracklistRenderer.captionTracks=r.captions.playerCaptionsTracklistRenderer.captionTracks.slice(0,1);return r}")
         worker.evaluate("nativeDelay=350;singleCorrection=true");mode.press('End');page.wait_for_function("document.querySelector('.sm-merge-note').textContent.includes('Choose two tracks')");assert paid()==6
         page.get_by_role('combobox',name='Supporting track').press('End');active();assert paid()==7
-        seek(12.2);assert 'gelerent' in line.inner_text();page.get_by_role('button',name='Review changes (1)').click();page.get_by_role('button',name='AI proposal: Wir haben viel gelernt.').click();page.get_by_role('button',name='Accept selected or edited').click();assert 'gelernt' in line.inner_text()
+        seek(12.2);assert 'gelerent' in line.inner_text();page.get_by_role('button',name='Review changes (1)').click();page.get_by_role('textbox',name='Edit merged caption').fill('Wir haben viel gelernt.');page.get_by_role('button',name='Accept selected or edited').click();assert 'gelernt' in line.inner_text()
         mode.press('Home');mode.press('End');active(True);assert paid()==7 and 'gelernt' in line.inner_text()
         # Latest-only while a paid request is still in flight: wait for it,
         # discard its late response and process only the newer context.
@@ -92,5 +97,5 @@ with tempfile.TemporaryDirectory(prefix='sm-smart-merge-') as tmp:
         if not page.locator('.sm-merge-context').evaluate('e=>e.open'):page.locator('.sm-merge-context summary').click()
         worker.evaluate("nativeFailure='provider_auth'");glossary.fill('Different context to force fresh review');glossary.press('Tab');page.wait_for_function("document.querySelector('.sm-merge-note').classList.contains('sm-error')");assert 'gelerent' in line.inner_text();assert paid()==10;assert 'authorization' in status.inner_text();assert worker.evaluate('maxNativePending')==1
         assert not errors,errors;assert not any('example.com/api/timedtext' in u or 'tlang=de' in u for u in requests),requests
-        print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, guarded typo/uncertain review, cached review choices, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, mobile bounded layout, zero unrequested native sends')
+        print('PASS real Chromium Smart Merge: original pending, advertised two-track fetch, local gap/offset, guarded typo/uncertain review, cached review choices, model/source cache invalidation, native seek, duplicate and upload validation, audio/SPA stale rejection incl multi-batch, single-track contextual review, latest-only serialized requests, provider failure fallback, original site translation pending/reuse, mobile bounded layout, zero unrequested native sends')
       finally:ctx.close()
