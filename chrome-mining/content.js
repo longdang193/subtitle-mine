@@ -20,9 +20,10 @@
     mergedKey=key;cues=key?streams.timeline(raw,lang):SubtitleMine.miningCues(raw,lang);language=lang;setListeningPlan(raw);transcriptEpoch++;active=-1;drag=null;selection=null;requestGeneration++;busy=false;
     if(panel)refresh();
   }
+  let translationSeekGeneration=0;
   function translationState(live){
     return {site,id:watchId(),sourceKey:youtube?(mergedKey?'merged:'+mergedKey:sourceTrackKey):String(streamRevision),smartMerged:!!mergedKey,language,cue:cues[active],cues,active,validTrack,
-      fragment:streamMode==='fragment',video:playerVideo,historyRows,valid:!!panel&&!panel.hidden&&(live===undefined?!!liveContext():live)};
+      fragment:streamMode==='fragment',video:playerVideo,historyRows,seekGeneration:translationSeekGeneration,valid:!!panel&&!panel.hidden&&(live===undefined?!!liveContext():live)};
   }
   let lastWatchUrl, lastWatchId;
   // URL parsing is expensive on mutation/timeupdate hot paths; compare
@@ -351,6 +352,7 @@
   }
   function refresh(reschedule=true){
     if(!panel)return;
+    if(reschedule?.type==='seeking'||reschedule?.type==='seeked')translationSeekGeneration++;
     const current=video(),id=watchId(),ad=adShowing(),fullscreen=document.fullscreenElement;
     if(!youtube&&current!==playerVideo)schedule();
     if(!youtube&&reschedule?.type==='seeking'&&streamMode==='fragment'){
