@@ -58,6 +58,7 @@
         "data/sites.js",
         "data/streams.js",
         "data/tagesschau.js",
+        "data/typography.js",
         "data/translation.js",
         "data/translation-ui.js",
         "data/transcript-ui.js",
