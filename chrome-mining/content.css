@@ -12,6 +12,13 @@
 #subtitle-mine-bar .sm-settings .sm-translation-controls{display:contents}
 #subtitle-mine-bar .sm-settings .sm-translation-option{white-space:normal;min-width:0}
 #subtitle-mine-bar .sm-settings .sm-translation-option select{max-width:min(180px,55vw)}
+#subtitle-mine-bar .sm-typography{display:flex;flex:1 1 100%;min-width:0;flex-wrap:wrap;align-items:center;gap:6px;border-top:1px solid #414141;padding-top:5px}
+#subtitle-mine-bar .sm-typography-field{display:flex;flex:1 1 230px;min-width:0;align-items:center;gap:6px}
+#subtitle-mine-bar .sm-typography-field span{flex:1 1 95px;min-width:0;overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-typography-field input{flex:1 1 90px;min-width:50px;max-width:160px;accent-color:#56c5b7}
+#subtitle-mine-bar .sm-typography-field output{flex:none;min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
+#subtitle-mine-bar .sm-typography-note{color:#ffc19d;overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-typography-note:empty{display:none}
 #subtitle-mine-bar .sm-settings-toggle[aria-expanded=true]{border-color:#65ddd0;color:#8ce2d6}
 #subtitle-mine-bar .sm-native-caption{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
 #subtitle-mine-bar .sm-native-caption input{margin:0;accent-color:#56c5b7;cursor:pointer}
@@ -19,7 +26,7 @@
 #subtitle-mine-bar button{border:1px solid #484848;border-radius:5px;background:#292929;color:#f1f1f1;font:inherit;min-width:32px;padding:4px 9px;cursor:pointer}
 #subtitle-mine-bar button:hover{background:#404040}
 #subtitle-mine-bar button:disabled{opacity:.42;cursor:default}
-#subtitle-mine-bar .sm-line,#subtitle-mine-bar .sm-sentence-line{padding:9px 14px;min-height:44px;text-align:center;font-size:clamp(18px,2vw,24px);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#subtitle-mine-bar .sm-line,#subtitle-mine-bar .sm-sentence-line{padding:calc(9px * var(--sm-row-spacing,1)) 14px;min-height:calc(44px * var(--sm-row-spacing,1));text-align:center;font-size:calc(clamp(18px,2vw,24px) * var(--sm-original-scale,1));line-height:calc(1.55 * var(--sm-line-spacing,1));white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 #subtitle-mine-bar .sm-word{cursor:pointer;border-radius:3px;padding:1px 2px}
 #subtitle-mine-bar .sm-word:hover,#subtitle-mine-bar .sm-word:focus-visible{background:#ffffff18;text-decoration:underline;text-decoration-color:#56c5b7;text-underline-offset:4px}
 #subtitle-mine-bar .sm-word.sm-picked{background:#17544b;color:#d8fff6;text-decoration:underline;text-decoration-color:#74e0cc;text-underline-offset:4px}
@@ -33,7 +40,7 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .ytp-caption-window-co
 /* Netflix and Disney+ occupy the full viewport. Keep the mining line above
    the video rather than pushing their native player off the screen. */
 #subtitle-mine-bar.sm-stream-overlay{position:fixed;top:76px;left:50%;transform:translateX(-50%);width:min(95vw,960px);z-index:2147483640;margin:0;box-shadow:0 3px 14px #0005}
-#subtitle-mine-bar.sm-stream-overlay:has(.sm-sentence-history:not([hidden])),#subtitle-mine-bar.sm-stream-overlay:has(.sm-settings:not([hidden])){max-height:calc(100vh - 88px);overflow:auto;overscroll-behavior:contain}
+#subtitle-mine-bar.sm-stream-overlay{max-height:calc(100vh - 88px);overflow:auto;overscroll-behavior:contain}
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .player-timedtext,
 html.subtitle-mine-active:not(.subtitle-mine-show-native) timed-text-override-region,
 html.subtitle-mine-active:not(.subtitle-mine-show-native) .hive-subtitle-renderer-wrapper,
@@ -44,12 +51,12 @@ html.subtitle-mine-active:not(.subtitle-mine-show-native) .sm-caption-player vid
 #subtitle-mine-bar .sm-translation-option{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 #subtitle-mine-bar .sm-translation-option[hidden],#subtitle-mine-bar .sm-translation-line[hidden],#subtitle-mine-bar .sm-translation-line [hidden],#subtitle-mine-bar .sm-sentence-history[hidden],#subtitle-mine-bar .sm-sentence-translation[hidden],#subtitle-mine-bar .sm-sentence-translation [hidden]{display:none!important}
 #subtitle-mine-bar .sm-translation-option select{max-width:180px;border:1px solid #484848;border-radius:4px;background:#292929;color:#f1f1f1;font:inherit;padding:3px 4px}
-#subtitle-mine-bar .sm-translation-line,#subtitle-mine-bar .sm-sentence-translation{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:3px 14px 9px;border-top:1px solid #303030;text-align:center;line-height:1.45;color:#c6d5e0;font-size:clamp(15px,1.5vw,19px);overflow-wrap:anywhere}
+#subtitle-mine-bar .sm-translation-line,#subtitle-mine-bar .sm-sentence-translation{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:calc(3px * var(--sm-row-spacing,1)) 14px calc(9px * var(--sm-row-spacing,1));border-top:1px solid #303030;text-align:center;line-height:calc(1.45 * var(--sm-line-spacing,1));color:#c6d5e0;font-size:calc(clamp(15px,1.5vw,19px) * var(--sm-translation-scale,1));overflow-wrap:anywhere}
 #subtitle-mine-bar .sm-translation-origin{font-size:11px;color:#a6b1bf;margin-left:4px}
 #subtitle-mine-bar .sm-translation-line button{font-size:12px}
 #subtitle-mine-bar .sm-sentence-chunk{border-bottom:1px solid #303030}
-#subtitle-mine-bar .sm-sentence-line{padding:5px 14px;min-height:0}
-#subtitle-mine-bar .sm-sentence-translation{border-top:0;padding:0 14px 6px}
+#subtitle-mine-bar .sm-sentence-line{padding:calc(5px * var(--sm-row-spacing,1)) 14px;min-height:0}
+#subtitle-mine-bar .sm-sentence-translation{border-top:0;padding:0 14px calc(6px * var(--sm-row-spacing,1))}
 #subtitle-mine-bar .sm-sentence-translation-text.sm-pending{color:#a6b1bf;font-size:12px}
 
 /* The optional transcript stays separate from the site's video layout. On

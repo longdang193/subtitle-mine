@@ -135,6 +135,21 @@ navigation and Transcript stay accessible, as do the active Smart Merge
 remain independent of the Settings disclosure. Opening or closing Settings does
 not change preferences, playback, cache state or provider requests.
 
+Under **Settings**, use **Original font size** and **Translation font size**
+independently (75–200%), **Line spacing** (80–150%) and **Subtitle spacing**
+(25–200%). These change only the main mining subtitle and its paired
+translation, including the accumulated chunks in sentence mode. They do not
+change the player's native captions or the Transcript sidebar. All four
+controls default to 100%, preserving the existing responsive appearance.
+Changes preview immediately and save locally when the slider is released;
+**Reset subtitle appearance** restores all four defaults. No media reload,
+translation request, or dependency is required.
+
+Verification: `node chrome-mining/build.js` then
+`python chrome-mining/test/typography.py` runs the real unpacked Chromium
+Settings controls offline, including independent styles, keyboard behavior,
+responsive fit, persistence and reset.
+
 ### Download Smart Merge subtitles
 
 Once Smart Merge is active, click **Download SRT** next to **Change** to save
