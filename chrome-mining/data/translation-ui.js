@@ -7,12 +7,10 @@
     let lastAlignment=null,historyState=null,historySnapshot=null,pastFailures=new WeakSet();
     const engine=T.localEngine(), refills=T.refillWindow();
     let retryHold=null;
-    const onlineCache=new Map();let onlineBusy=false,onlineFailure='',onlineEpoch=0,onlineContext='';
+    const onlineCache=T.resultCache();let onlineBusy=false,onlineFailure='',onlineEpoch=0,onlineContext='',maxTexts=null;
     const onlineKey=(s,lang,text)=>JSON.stringify([s.id,s.sourceKey,lang,prefs.target,text]);
     function onlineResult(s,lang,text){
-      const k=onlineKey(s,lang,text),value=onlineCache.get(k);
-      if(value!==undefined){onlineCache.delete(k);onlineCache.set(k,value)}
-      return value;
+      return onlineCache.get(onlineKey(s,lang,text));
     }
     function online(s,lang,retry=false){
       const context=JSON.stringify([s.id,s.sourceKey,lang,prefs.target]);
@@ -21,11 +19,24 @@
       const earlier=(s.historyRows||[]).map(item=>item.cue).filter(cue=>T.onlineEligible(cue)&&onlineResult(s,lang,cue.text)===undefined);
       const show=(message,canRetry=false)=>saved===undefined?render(message,'',canRetry):render(saved,'Online AI',canRetry);
       const retrySingle=retry&&T.retrySingleCaption(onlineFailure);
-      if(retry){onlineFailure='';refills.reset()}
+      if(retry){
+        if(['bridge_missing','not_running','rejected','unavailable'].includes(onlineFailure))maxTexts=null;
+        onlineFailure='';refills.reset();
+      }
       if(onlineFailure){show(T.onlineErrorMessage(onlineFailure),true);return}
       if(document.visibilityState!=='visible'){show('Online AI paused in background.');return}
       if(onlineBusy){show('Translating with online AI.');return}
       if(s.video?.seeking){show('Translating with online AI.');return}
+      if(maxTexts===null){
+        // Local capability probe sends no caption text and makes no provider
+        // request. An older or unavailable host keeps the original eight cap.
+        onlineBusy=true;const epoch=onlineEpoch;
+        show('Connecting to AI Tools…');
+        chrome.runtime.sendMessage({watchUrl:location.href,payload:{type:'translation_capabilities'}})
+          .then(answer=>{if(epoch===onlineEpoch)maxTexts=T.negotiatedMaxTexts(answer)},()=>{if(epoch===onlineEpoch)maxTexts=T.legacyMaxTexts})
+          .finally(()=>{onlineBusy=false;update()});
+        return;
+      }
       if(retryHold!==cueKey)retryHold=null;
       if(retryHold===cueKey&&saved!==undefined){show('');return}
       const has=t=>onlineResult(s,lang,t)!==undefined;
@@ -34,11 +45,11 @@
       // An explicit retry after a malformed batch still requests just one
       // caption. Hold speculative work until playback or a seek changes it.
       const single=saved===undefined&&T.onlineEligible(s.cue)?s.cue:candidates[0];
-      const texts=retrySingle?(single?[single.text]:[]):T.batch(candidates,has);
+      const texts=retrySingle?(single?[single.text]:[]):T.batch(candidates,has,maxTexts);
       if(retrySingle&&texts.length)retryHold=cueKey;
       if(!texts.length){show(saved===undefined?'Caption exceeds the online translation limit.':'');return}
       const targetLang=prefs.target,payload={type:'translate',source:lang,target:targetLang,texts};
-      if(!T.validOnline(payload)){show('Caption exceeds the online translation limit.');return}
+      if(!T.validOnline(payload,maxTexts)){show('Caption exceeds the online translation limit.');return}
       onlineBusy=true;const epoch=onlineEpoch, keys=texts.map(t=>onlineKey(s,lang,t));
       show('Translating with online AI.');
       chrome.runtime.sendMessage({watchUrl:location.href,payload}).then(answer=>{
@@ -49,7 +60,6 @@
           resultVersion++;
           answer.texts.forEach((value,i)=>{
             onlineCache.set(keys[i],value.trim());
-            if(onlineCache.size>256)onlineCache.delete(onlineCache.keys().next().value);
           });
         }else{
           onlineFailure=answer?.status==='ok'?'invalid_response':(typeof answer?.status==='string'&&answer.status?answer.status:'unavailable');
@@ -74,7 +84,7 @@
         const siteResult=T.aligned(rows,item.cue);
         if(siteResult)return {item,text:siteResult,label:'Site captions'};
         const text=!lang||prefs.mode==='site'?'':prefs.mode==='online'?
-          onlineCache.get(onlineKey(s,lang,item.cue.text))||'':engine.peek(lang,prefs.target,item.cue.text)||'';
+          onlineCache.peek(onlineKey(s,lang,item.cue.text))||'':engine.peek(lang,prefs.target,item.cue.text)||'';
         return {item,text,label:text?(prefs.mode==='online'?'Online AI':'Local AI'):''};
       });
       historySnapshot={items:s.historyRows,version:resultVersion,prefs,lang,results};
@@ -128,7 +138,7 @@
           const s=getState();
           if(s.site==='youtube'&&s.sourceKey)window.postMessage({dualsub:'subtitle-mine-translation-cancel',videoId:s.id,trackKey:s.sourceKey},location.origin);
         }
-        resultVersion++;lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';pastFailures=new WeakSet();refills.reset();retryHold=null;
+        resultVersion++;lastLocal=null;blockedPair='';blockedState='';onlineEpoch++;onlineFailure='';maxTexts=null;pastFailures=new WeakSet();refills.reset();retryHold=null;
         clearTimeout(timer);timer=null;timerKey=null;
         if(!['auto','local'].includes(next.mode)||next.target!==prefs.target||next.source!==prefs.source)engine.dispose();
         lastAlignment=null;
@@ -343,7 +353,7 @@
           const translated=!cue.fragment?T.aligned(rows,cue,scanSize):'';
           if(translated)return translated;
           if(!lang||prefs.mode==='site')return '';
-          if(prefs.mode==='online')return onlineCache.get(onlineKey(s,lang,cue.text))||'';
+          if(prefs.mode==='online')return onlineCache.peek(onlineKey(s,lang,cue.text))||'';
           return engine.peek(lang,prefs.target,cue.text)||'';
         };
       }

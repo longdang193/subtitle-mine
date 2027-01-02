@@ -77,22 +77,22 @@ test('online batch prioritizes the current and upcoming cues before visible earl
 });
 
 function state(cues,active,clock,seekGeneration=0){return {cues,cue:cues[active],active,video:{currentTime:clock},seekGeneration,fragment:false}}
-test('refill uses a fixed 60-second target and waits for 30-second low water',()=>{
+test('refill uses a fixed rolling target and waits for half-window low water',()=>{
   const cues=Array.from({length:100},(_,i)=>({start:2*i,text:'line'+i}));
   const w=T.refillWindow(),cached=new Set(),pending=(active,clock)=>w.pending(state(cues,active,clock),'key',cue=>cached.has(cue),T.onlineEligible);
-  assert.equal(pending(0,0).at(-1),cues[30]);
+  assert.equal(pending(0,0).at(-1),cues[90]);
   for(const cue of cues.slice(0,8))cached.add(cue);
-  assert.equal(pending(2,5).at(-1),cues[30]); // target did not chase playback
-  for(const cue of cues.slice(0,31))cached.add(cue);
-  assert.deepEqual(pending(10,20),[]);assert.deepEqual(pending(16,31),[]);
-  assert.equal(pending(16,33).at(-1),cues[46]);
+  assert.equal(pending(2,5).at(-1),cues[90]); // target did not chase playback
+  for(const cue of cues.slice(0,91))cached.add(cue);
+  assert.deepEqual(pending(30,60),[]);assert.deepEqual(pending(45,90),[]);
+  assert.equal(pending(46,93).at(-1),cues[99]);
 });
 test('seek resets fixed window, with sparse and dense bounds and no fragment prediction',()=>{
   const cues=Array.from({length:500},(_,i)=>({start:i/4,text:'line'+i})),w=T.refillWindow();
   const none=()=>false,eligible=T.onlineEligible;
-  assert.equal(w.pending(state(cues,0,0),'a',none,eligible).length,128);
-  assert.equal(w.pending(state(cues,60,15,1),'a',none,eligible).at(-1),cues[187]);
-  const distant=[{start:0,text:'start'},{start:90,text:'far'}];
+  assert.equal(w.pending(state(cues,0,0),'a',none,eligible).length,384);
+  assert.equal(w.pending(state(cues,60,15,1),'a',none,eligible).at(-1),cues[443]);
+  const distant=[{start:0,text:'start'},{start:190,text:'far'}];
   assert.deepEqual(w.pending(state(distant,0,0,2),'a',none,eligible),[distant[0]]);
   assert.deepEqual(w.pending({...state(cues,0,0),fragment:true},'a',none,eligible),[cues[0]]);
   const seeking=state(cues,300,75,3);seeking.video.seeking=true;
@@ -158,4 +158,21 @@ test('small transcript scans still reuse all cached results',()=>{
   reads=0;
   for(let i=0;i<rows.length;i++)assert.equal(T.aligned(rows,{start:i,end:i+1},rows.length),'Line '+i);
   assert.equal(reads,0);
+});
+
+test('larger batches are bounded and only negotiated protocol enables them',()=>{
+  const valid={status:'ok',translationProtocol:2,maxTexts:32};
+  assert.equal(T.negotiatedMaxTexts(valid),32);
+  for(const response of [null,{status:'rejected'}, {...valid,translationProtocol:3},{...valid,maxTexts:33},{...valid,maxTexts:'32'}])assert.equal(T.negotiatedMaxTexts(response),8);
+  const rows=Array.from({length:40},(_,i)=>({text:'Caption '+i}));
+  assert.equal(T.batch(rows,()=>false,32).length,32);
+  assert.equal(T.batch(rows,()=>false).length,8);
+});
+test('translation result cache bounds entries and characters, preserves LRU, and passive reads do not touch',()=>{
+  const cache=T.resultCache();
+  for(let i=0;i<2048;i++)cache.set(String(i),'x');
+  cache.get('0');cache.peek('1');cache.set('new','x');
+  assert.equal(cache.peek('0'),'x');assert.equal(cache.peek('1'),undefined);
+  for(let i=0;i<600;i++)cache.set('large'+i,'x'.repeat(4000));
+  assert.equal(cache.peek('large0'),undefined);assert.equal(cache.peek('large599').length,4000);
 });

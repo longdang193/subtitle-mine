@@ -47,10 +47,11 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   }
   // The exact mining protocol is unchanged. Online translation is separate,
   // bounded, and must be explicitly enabled in extension-owned storage.
-  if(Object.keys(message).length===2&&SubtitleMineTranslation.validOnline(message.payload)){
+  const capability=message.payload?.type==='translation_capabilities'&&Object.keys(message.payload).length===1;
+  if(Object.keys(message).length===2&&(capability||SubtitleMineTranslation.validOnline(message.payload))){
     chrome.storage.local.get('subtitleMineTranslation').then(values=>{
       const prefs=SubtitleMineTranslation.settings(values.subtitleMineTranslation);
-      if(prefs.mode!=='online'||prefs.target!==message.payload.target)return {status:'disabled'};
+      if(prefs.mode!=='online'||(!capability&&prefs.target!==message.payload.target))return {status:'disabled'};
       return chrome.runtime.sendNativeMessage('io.vocabularycapture.subtitle_mine',message.payload);
     }).then(reply,()=>reply({status:'bridge_missing'}));
     return true;

@@ -65,7 +65,7 @@ test('online payloads require explicit matching stored setting, exact envelope a
   assert.equal(await h.send(m),'ok');
   assert.deepEqual(h.calls,[{name:'io.vocabularycapture.subtitle_mine',message:online}]);
   for(const payload of [{...online,source:'untrusted'},{...online,source:'en'},{...online,texts:[]},
-    {...online,texts:Array(9).fill('a')},{...online,texts:['x'.repeat(2001)]},
+    {...online,texts:Array(33).fill('a')},{...online,texts:['x'.repeat(2001)]},
     {...online,texts:Array(4).fill('x'.repeat(2000))},{...online,apiKey:'not allowed'}])
     assert.equal(await h.send({...m,payload}),'invalid');
   assert.equal(await h.send({...m,payload:{...online,target:'vi'}}),'disabled');
@@ -94,4 +94,15 @@ test('durable cache reads require a fresh exact native receipt; local operations
  assert.equal(await h.send({...request,payload:{...request.payload,fingerprint:'b'.repeat(32)}}),'invalid_context');
  assert.equal(await h.send(request),'miss');assert.equal(h.calls.length,1);
  assert.equal(await h.send({...request,payload:{type:'smart_merge_cache_get',key:'not-a-digest',fingerprint,lang:'de'}}),'invalid');assert.equal(h.calls.length,1);
+});
+
+test('capability probe is exact, contains no caption text, and requires online opt-in',async()=>{
+  const m={watchUrl:origin+'/watch?v=fixture1',payload:{type:'translation_capabilities'}};
+  const disabled=harness();assert.equal(await disabled.send(m),'disabled');assert.equal(disabled.calls.length,0);
+  const h=harness('ok',{mode:'online',target:'en'});
+  assert.equal(await h.send(m),'ok');
+  assert.deepEqual(h.calls[0].message,m.payload);
+  assert.equal(await h.send({...m,payload:{...m.payload,texts:['x']}}),'invalid');
+  assert.equal(await h.send({...m,payload:{type:'translate',source:'de',target:'en',texts:Array(32).fill('x')}}),'ok');
+  assert.equal(h.calls.length,2);
 });
