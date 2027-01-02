@@ -4,6 +4,7 @@
   let sourceTrackKey='', streamRevision=0, transcriptEpoch=0,originalRaw=null,originalLang='',originalProof=null,mergedKey='';
   let history=null,historyRows=[],windowStart=-1,renderedSource=null;
   const sentencePanel=SubtitleMineListening.createPanel();
+  const typography=SubtitleMineTypography.create();
   let transcript=null;
   const listening=SubtitleMineListening.create(), listeningKey='subtitleMineListening';
   let listeningMode='off', listeningPlan=null, listeningControl=null, listeningNote=null, listeningReady=false, listeningRevision=0, listeningHeld=null, listeningDisconnected=false;
@@ -577,7 +578,7 @@
       pause:()=>{if(busy||!liveContext())return false;streams.playback(site,playerVideo,false);return true},
       layout:layoutTranscript});
     const transcriptElements=transcript.build();
-    nav.append(previous,replay,next);controls.append(captionSetting);if(mergeElements)controls.append(mergeElements.control);controls.append(listeningSetting,translationElements.controls);head.append(title);
+    nav.append(previous,replay,next);controls.append(captionSetting);if(mergeElements)controls.append(mergeElements.control);controls.append(listeningSetting,translationElements.controls,typography.build(panel));head.append(title);
     history=node('div','sm-sentence-history');history.hidden=true;
     line=node('div','sm-line');line.setAttribute('aria-label','Clickable subtitle');
     status=node('span','sm-status');status.setAttribute('role','status');
