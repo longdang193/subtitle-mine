@@ -18,9 +18,11 @@
   function settings(value){
     return {mode:modes.has(value?.mode)?value.mode:'off',target:code(value?.target)||'en',source:code(value?.source)||''};
   }
-  function validOnline(p){
+  const legacyMaxTexts=8,maxOnlineTexts=32;
+  const negotiatedMaxTexts=answer=>answer?.status==='ok'&&answer.translationProtocol===2&&Number.isInteger(answer.maxTexts)&&answer.maxTexts>=legacyMaxTexts&&answer.maxTexts<=maxOnlineTexts?answer.maxTexts:legacyMaxTexts;
+  function validOnline(p,maxTexts=maxOnlineTexts){
     return p&&Object.keys(p).length===4&&p.type==='translate'&&languages.has(p.source)&&languages.has(p.target)&&
-      p.source!==p.target&&Array.isArray(p.texts)&&p.texts.length>=1&&p.texts.length<=8&&
+      p.source!==p.target&&Array.isArray(p.texts)&&p.texts.length>=1&&p.texts.length<=maxTexts&&
       p.texts.every(t=>typeof t==='string'&&t.trim()&&t.length<=2000&&!t.includes('\0'))&&
       p.texts.reduce((n,t)=>n+t.length,0)<=6000;
   }
@@ -49,30 +51,33 @@
   const onlineErrorMessage=status=>onlineErrors.get(status)||'Online translation failed.';
   const retrySingleCaption=status=>singleRetry.has(status);
   // Keep the fill target fixed until the batch window is complete. A moving
-  // target continually creates tiny requests at the far edge. The row cap
-  // also keeps very dense tracks below half of the 256-entry playback cache.
-  const lookaheadSeconds=60,lowWaterSeconds=30,lookaheadRows=128;
+  // target continually creates tiny requests at the far edge. While playing,
+  // keep a three-minute rolling reserve, but limit paused playback to one
+  // minute. Dense tracks have a separate row bound. Requests remain serial.
+  const lookaheadSeconds=180,pausedSeconds=60,lookaheadRows=384;
   function refillWindow(){
-    let context=null,seek=null,target=null,endIndex=null,lastClock=null;
-    function reset(){context=null;seek=null;target=null;endIndex=null;lastClock=null}
+    let context=null,seek=null,target=null,endIndex=null,lastClock=null,paused=null;
+    function reset(){context=null;seek=null;target=null;endIndex=null;lastClock=null;paused=null}
     function pending(s,key,has,eligible){
       const current=s.cue;if(!current)return [];
       if(s.fragment)return eligible(current)&&!has(current)?[current]:[];
       if(s.video?.seeking)return [];
       const clock=Number.isFinite(s.video?.currentTime)?s.video.currentTime:current.start;
-      const changed=context!==key||seek!==s.seekGeneration||lastClock!==null&&clock<lastClock-1;
+      const isPaused=!!s.video?.paused;
+      const horizon=isPaused?pausedSeconds:lookaheadSeconds,lowWater=horizon/2;
+      const changed=context!==key||seek!==s.seekGeneration||paused!==isPaused||lastClock!==null&&clock<lastClock-1;
       if(changed||target!==null&&clock>target){target=null;endIndex=null}
-      context=key;seek=s.seekGeneration;lastClock=clock;
+      context=key;seek=s.seekGeneration;lastClock=clock;paused=isPaused;
       const end=Math.min(s.cues.length,s.active+lookaheadRows);
       let first=-1;for(let i=s.active;i<end;i++){
-        const cue=s.cues[i];if(i>s.active&&cue.start>clock+lookaheadSeconds)break;
+        const cue=s.cues[i];if(i>s.active&&cue.start>clock+horizon)break;
         if(eligible(cue)&&!has(cue)){first=i;break}
       }
       if(first<0){target=null;endIndex=null;return []}
       const start=s.cues[first].start;
       if(target===null){
-        if(first!==s.active&&(start>clock+lowWaterSeconds||first-s.active>=lookaheadRows/2))return [];
-        target=clock+lookaheadSeconds;endIndex=end;
+        if(first!==s.active&&(start>clock+lowWater||first-s.active>=lookaheadRows/2))return [];
+        target=clock+horizon;endIndex=end;
       }
       const out=[];for(let i=s.active;i<Math.min(end,endIndex);i++){
         const cue=s.cues[i];if(i>s.active&&cue.start>target)break;
@@ -84,11 +89,11 @@
     return {pending,reset};
   }
   const onlineEligible=cue=>!!cue?.text?.trim()&&cue.text.length<=2000&&!cue.text.includes('\0')&&!cue.nativeOnly;
-  function batch(candidates,has){
+  function batch(candidates,has,maxTexts=legacyMaxTexts){
     const rows=[];let size=0;
     for(const cue of candidates){
       if(!onlineEligible(cue)||has(cue.text)||rows.includes(cue.text))continue;
-      if(size+cue.text.length>6000||rows.length>=8)break;
+      if(size+cue.text.length>6000||rows.length>=maxTexts)break;
       rows.push(cue.text);size+=cue.text.length;
     }
     return rows;
@@ -136,19 +141,38 @@
     values.set(key,value);index.characters+=value.length;
     return value;
   }
+  // Keep longer replay/seek history without retaining an entire episode or
+  // persisting online captions to disk. Bound both entries and UTF-16 units.
+  function resultCache(){
+    const entries=new Map();let characters=0;
+    function peek(key){return entries.get(key)}
+    function get(key){
+      const value=peek(key);
+      if(value!==undefined){entries.delete(key);entries.set(key,value)}
+      return value;
+    }
+    function set(key,value){
+      if(entries.has(key)){characters-=key.length+entries.get(key).length;entries.delete(key)}
+      entries.set(key,value);characters+=key.length+value.length;
+      while(entries.size>2048||characters>2*1024*1024){
+        const oldest=entries.keys().next().value;
+        characters-=oldest.length+entries.get(oldest).length;entries.delete(oldest);
+      }
+    }
+    return {get,peek,set};
+  }
   // One translator object per tab/pair and an in-memory bounded LRU. The
   // caller serializes work so fast playback never queues an entire episode.
   function localEngine(getAPI=()=>globalThis.Translator){
     let instance=null,pair='',generation=0;
-    const cache=new Map();
+    const cache=resultCache();
     function dispose(){
       generation++;try{instance?.destroy()}catch{}
       instance=null;pair='';
     }
     function cached(source,target,text){
       const key=JSON.stringify([source,target,text]);
-      if(!cache.has(key))return null;
-      const value=cache.get(key);cache.delete(key);cache.set(key,value);return value;
+      return cache.get(key)??null;
     }
     async function run(source,target,text,{allowDownload=false,progress=()=>{}}={}){
       source=code(source);target=code(target);
@@ -178,13 +202,12 @@
         if(typeof translated!=='string'||!translated.trim()||translated.length>8000)return {state:'error'};
         const result=translated.trim(),key=JSON.stringify([source,target,text]);
         cache.set(key,result);
-        if(cache.size>256)cache.delete(cache.keys().next().value);
         return {state:'ok',text:result};
       }catch(error){
         return {state:error?.name==='NotAllowedError'?'prepare':error?.name==='NotSupportedError'?'unavailable':'error'};
       }
     }
-    return {run,cached,dispose,peek:(source,target,text)=>cache.get(JSON.stringify([source,target,text]))??null};
+    return {run,cached,dispose,peek:(source,target,text)=>cache.peek(JSON.stringify([source,target,text]))??null};
   }
-  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,onlineEligible,refillWindow,aligned,localEngine,onlineErrorMessage,retrySingleCaption,showOriginBadge};
+  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,negotiatedMaxTexts,legacyMaxTexts,batch,onlineEligible,refillWindow,resultCache,aligned,localEngine,onlineErrorMessage,retrySingleCaption,showOriginBadge};
 })();

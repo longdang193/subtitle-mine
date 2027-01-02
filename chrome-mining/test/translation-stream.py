@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
         setTimeout(()=>reply(fail?{status:fail}:{status:'ok',texts:message.payload.texts.map(t=>'Online '+message.payload.target+': '+t)}),350);
         return true;
       }
-      reply({status:'ok'})
+      reply(message.payload.type==='translation_capabilities'?{status:'ok',translationProtocol:2,maxTexts:32}:{status:'ok'})
     });
     """,encoding='utf-8')
     # The stub is installed in the isolated content world, not the page world.
@@ -155,6 +155,7 @@ with tempfile.TemporaryDirectory(prefix='sm-translation-') as tmp:
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent==='Online en: Eine gute Frage.'")
             assert badge.text_content()=='Online AI' and not badge.is_visible()
             assert worker.evaluate("received.filter(m=>m.payload.type==='translate').length")==1
+            assert worker.evaluate("received.filter(m=>m.payload.type==='translation_capabilities').map(m=>m.payload)")==[{'type':'translation_capabilities'}]
             assert worker.evaluate("received.at(-1).payload.texts")==['Eine gute Frage.','Eine neue Antwort.']
             toggle=page.locator('#subtitle-mine-bar').get_by_role('button',name='Settings',exact=True)
             toggle.click();assert not mode.is_visible() and row.is_visible()

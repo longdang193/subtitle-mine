@@ -1,16 +1,16 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const modules=['translation.js','translation-ui.js'].map(file=>fs.readFileSync(path.join(__dirname,'../data',file),'utf8'));
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(mode='online',latency=5,rate=1){
+function fixture(mode='online',latency=5,rate=1,interval=2,cap=8){
   const element=()=>({children:[],textContent:'',hidden:false,append(...x){this.children.push(...x)},setAttribute(){},addEventListener(){}});
   let t=0,active=0,change,sourceKey='original',seekGeneration=0;const requests=[],pending=[],video={currentTime:0,paused:false,seeking:false};
-  const cues=Array.from({length:400},(_,i)=>({start:i*2,end:i*2+2,text:'Caption '+i}));
-  const sandbox=vm.createContext({clearTimeout,setTimeout,document:{visibilityState:'visible',createElement:element,addEventListener(){}},window:{addEventListener(){},postMessage(){}},location:{href:'https://www.youtube.com/watch?v=fixture'},Translator:{availability:async()=>'available',create:async()=>({translate:text=>new Promise(resolve=>{requests.push({t,texts:[text]});pending.push({due:t+latency,resolve,text})}),destroy(){}})},chrome:{storage:{local:{get:async()=>({subtitleMineTranslation:{mode,target:'en'}})},onChanged:{addListener(cb){change=cb}}},runtime:{sendMessage:({payload})=>new Promise(resolve=>{requests.push({t,texts:Array.from(payload.texts),target:payload.target});pending.push({due:t+latency,resolve,texts:payload.texts})})}}});
+  const cues=Array.from({length:1200},(_,i)=>({start:i*interval,end:(i+1)*interval,text:'Caption '+i}));
+  const sandbox=vm.createContext({clearTimeout,setTimeout,document:{visibilityState:'visible',createElement:element,addEventListener(){}},window:{addEventListener(){},postMessage(){}},location:{href:'https://www.youtube.com/watch?v=fixture'},Translator:{availability:async()=>'available',create:async()=>({translate:text=>new Promise(resolve=>{requests.push({t,texts:[text]});pending.push({due:t+(typeof latency==='function'?latency(t):latency),resolve,text})}),destroy(){}})},chrome:{storage:{local:{get:async()=>({subtitleMineTranslation:{mode,target:'en'}})},onChanged:{addListener(cb){change=cb}}},runtime:{sendMessage:({payload})=>payload.type==='translation_capabilities'?Promise.resolve(cap===8?{status:'rejected'}:{status:'ok',translationProtocol:2,maxTexts:cap}):new Promise(resolve=>{requests.push({t,texts:Array.from(payload.texts),target:payload.target});pending.push({due:t+(typeof latency==='function'?latency(t):latency),resolve,texts:payload.texts})})}}});
   for(const module of modules)vm.runInContext(module,sandbox);
   const ctl=sandbox.SubtitleMineTranslationUI.create(()=>({id:'fixture',sourceKey,site:'youtube',language:'de',valid:true,cue:cues[active],cues,active,historyRows:[],fragment:false,seekGeneration,video}));ctl.build();
   const available=cue=>ctl.peek.reader()(cue);
   async function step(time,position=time*rate,fail=''){
-    t=time;video.currentTime=position;active=Math.floor(position/2);
+    t=time;video.currentTime=position;active=Math.floor(position/interval);
     for(const item of pending.filter(q=>q.due===t))if(item.texts)item.resolve(fail?{status:fail}:{status:'ok',texts:item.texts.map(s=>'translated '+s)});else item.resolve('translated '+item.text);
     await flush();ctl.update();await flush();return !!available(cues[active]);
   }
@@ -18,7 +18,7 @@ function fixture(mode='online',latency=5,rate=1){
 }
 test('online buffer avoids recurring gaps with a slow five-second mock provider',async()=>{
   const h=fixture();await flush();let missing=[];for(let t=0;t<=60;t++)if(!await h.step(t))missing.push(t);
-  assert.deepEqual(missing,[0,1,2,3,4]);assert.equal(h.requests.length,6);
+  assert.deepEqual(missing,[0,1,2,3,4]);assert.equal(h.requests.length,12);
   assert.deepEqual(h.requests.slice(0,4).map(x=>x.t),[0,5,10,15]);
   assert.equal(new Set(h.requests.flatMap(x=>x.texts)).size,h.requests.flatMap(x=>x.texts).length);
   assert.ok(h.requests.every(x=>x.texts.length<=8&&x.texts.join('').length<=6000));
@@ -53,4 +53,25 @@ test('output failure explicit retry is a single caption and waits for playback t
   h.ctl.update(true);await flush();assert.deepEqual(h.requests.at(-1).texts,['Caption 0']);
   for(let t=6;t<=10;t++)await h.step(t,0);assert.equal(h.requests.length,2);
   await h.step(11,2);assert.equal(h.requests.at(-1).texts[0],'Caption 1');
+});
+
+test('negotiated 32-caption serial batches avoid recurring dense gaps even at 12-second latency',async()=>{
+  for(const interval of [1,.5]){
+    const h=fixture('online',12,1,interval,32);await flush();
+    const missing=[];for(let t=0;t<=100;t++)if(!await h.step(t))missing.push(t);
+    assert.ok(missing.length<=24&&missing.every(t=>t<40),JSON.stringify({interval,missing}));
+    console.log(JSON.stringify({interval,latency:12,cap:32,missing:missing.length,lastMissing:missing.at(-1),requests:h.requests.length}));
+    assert.ok(h.requests.every((r,i)=>r.texts.length<=32&&r.texts.join('').length<=6000&&(!i||r.t-h.requests[i-1].t>=12)));
+    assert.ok(h.requests.some(r=>r.texts.length===32));
+  }
+  const old=fixture('online',12,1,1,8);await flush();
+  let missing=0;for(let t=0;t<=100;t++)if(!await old.step(t))missing++;
+  assert.ok(missing>30,'legacy host throughput remains bounded');console.log(JSON.stringify({interval:1,latency:12,cap:8,missing,requests:old.requests.length}));
+});
+test('larger rolling reserve retains previously translated text for replay and accommodates a slow interval',async()=>{
+  const h=fixture('online',t=>t<100?5:12,1,1,32);await flush();
+  let missing=0;for(let t=0;t<=350;t++)if(!await h.step(t))missing++;
+  assert.equal(missing,5);
+  assert.ok(h.available(h.cues[0]),'replay results remain cached beyond 256 entries');
+  h.seek();await h.step(351,10);assert.ok(h.available(h.cues[10]));
 });
