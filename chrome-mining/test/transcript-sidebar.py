@@ -140,7 +140,13 @@ with tempfile.TemporaryDirectory(prefix='sm-transcript-') as tmp:
             # Online cache is a read-only source for the sidebar, even when searching the entire track.
             query.fill('');worker.evaluate("chrome.storage.local.set({subtitleMineTranslation:{mode:'online',target:'en',source:''}})")
             page.wait_for_function("document.querySelector('.sm-translation-text').textContent.startsWith('Online:')")
+            # Allow the bounded playback refill to finish before measuring
+            # passive searches. It covers the current cue and nearby rows,
+            # not the far-away transcript page.
+            page.wait_for_function("Array.from(document.querySelectorAll('.sm-tr-translation')).some(x=>x.textContent.includes('Online: Zeile Nummer 18.'))")
             n=worker.evaluate("received.filter(x=>x.payload.type==='translate').length")
+            assert n==3
+            assert not worker.evaluate("received.filter(x=>x.payload.type==='translate').flatMap(x=>x.payload.texts).some(t=>t.includes('Nummer 119'))")
             query.fill('Online:');query.fill('Nummer 119');query.fill('')
             page.wait_for_timeout(300)
             assert worker.evaluate("received.filter(x=>x.payload.type==='translate').length")==n

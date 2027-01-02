@@ -53,13 +53,12 @@ test('long earlier overlapping site cue is not erased by intervening short cue',
   const rows=[{start:0,end:10,text:'Still speaking'},{start:1,end:2,text:'Already ended'},{start:4,end:7,text:'Second speaker'}];
   assert.equal(T.aligned(rows,{start:5,end:6}),'Still speaking Second speaker');
 });
-test('online batches only nearby, uncached unique cues within character and item caps',()=>{
+test('online batch skips cached and unsupported cues but preserves bounded priority',()=>{
   const rows=Array.from({length:10},(_,i)=>({start:i*2,text:'caption '+i}));
-  assert.deepEqual(T.batch(rows,0,t=>t==='caption 1'),['caption 0','caption 2','caption 3','caption 4','caption 5','caption 6','caption 7']);
-  assert.deepEqual(T.batch([{start:0,text:'a'},{start:40,text:'b'}],0,()=>false),['a']);
-  assert.deepEqual(T.batch(Array.from({length:8},(_,i)=>({start:i,text:String(i).repeat(2000)})),0,()=>false).map(t=>t.length),[2000,2000,2000]);
+  assert.deepEqual(T.batch(rows,t=>t==='caption 1'),['caption 0','caption 2','caption 3','caption 4','caption 5','caption 6','caption 7','caption 8']);
+  assert.deepEqual(T.batch([{text:'a'},{text:'b',nativeOnly:true},{text:'a'},{text:'c'}],()=>false),['a','c']);
+  assert.deepEqual(T.batch(Array.from({length:8},(_,i)=>({text:String(i).repeat(2000)})),()=>false).map(t=>t.length),[2000,2000,2000]);
 });
-
 
 test('online failures are categorical and output failures retry only the active caption',()=>{
   const T=SubtitleMineTranslation;
@@ -71,17 +70,34 @@ test('online failures are categorical and output failures retry only the active 
   assert.equal(T.onlineErrorMessage('unexpected secret'),'Online translation failed.');
 });
 
-test('online batch prioritizes missing visible earlier fragments inside existing caps',()=>{
+test('online batch prioritizes the current and upcoming cues before visible earlier fragments',()=>{
   const cues=Array.from({length:12},(_,i)=>({start:i,end:i+1,text:'line'+i}));
-  const earlier=cues.slice(2,4);
-  assert.deepEqual(SubtitleMineTranslation.batch(cues,4,t=>t==='line2',earlier),
-    ['line4','line3','line5','line6','line7','line8','line9','line10']);
-  const huge=earlier.map((c,i)=>({...c,text:String(i).repeat(2000)}));
-  const current=[{start:4,end:5,text:'x'.repeat(2000)},...cues.slice(5)];
-  const result=SubtitleMineTranslation.batch(current,0,()=>false,huge);
-  assert.equal(result.length,3);assert.equal(result.join('').length,6000);
+  assert.deepEqual(T.batch([...cues.slice(4,10),...cues.slice(2,4)],t=>t==='line2'),
+    ['line4','line5','line6','line7','line8','line9','line3']);
 });
 
+function state(cues,active,clock,seekGeneration=0){return {cues,cue:cues[active],active,video:{currentTime:clock},seekGeneration,fragment:false}}
+test('refill uses a fixed 60-second target and waits for 30-second low water',()=>{
+  const cues=Array.from({length:100},(_,i)=>({start:2*i,text:'line'+i}));
+  const w=T.refillWindow(),cached=new Set(),pending=(active,clock)=>w.pending(state(cues,active,clock),'key',cue=>cached.has(cue),T.onlineEligible);
+  assert.equal(pending(0,0).at(-1),cues[30]);
+  for(const cue of cues.slice(0,8))cached.add(cue);
+  assert.equal(pending(2,5).at(-1),cues[30]); // target did not chase playback
+  for(const cue of cues.slice(0,31))cached.add(cue);
+  assert.deepEqual(pending(10,20),[]);assert.deepEqual(pending(16,31),[]);
+  assert.equal(pending(16,33).at(-1),cues[46]);
+});
+test('seek resets fixed window, with sparse and dense bounds and no fragment prediction',()=>{
+  const cues=Array.from({length:500},(_,i)=>({start:i/4,text:'line'+i})),w=T.refillWindow();
+  const none=()=>false,eligible=T.onlineEligible;
+  assert.equal(w.pending(state(cues,0,0),'a',none,eligible).length,128);
+  assert.equal(w.pending(state(cues,60,15,1),'a',none,eligible).at(-1),cues[187]);
+  const distant=[{start:0,text:'start'},{start:90,text:'far'}];
+  assert.deepEqual(w.pending(state(distant,0,0,2),'a',none,eligible),[distant[0]]);
+  assert.deepEqual(w.pending({...state(cues,0,0),fragment:true},'a',none,eligible),[cues[0]]);
+  const seeking=state(cues,300,75,3);seeking.video.seeking=true;
+  assert.deepEqual(w.pending(seeking,'a',none,eligible),[]);
+});
 
 test('site alignment cache shares identical intervals, misses and replacements without retaining whole tracks',()=>{
   let reads=0;

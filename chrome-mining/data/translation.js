@@ -48,19 +48,48 @@
   const singleRetry=new Set(['response_too_large','invalid_response','empty_response','response_truncated','invalid_json','translation_count_mismatch','invalid_translation']);
   const onlineErrorMessage=status=>onlineErrors.get(status)||'Online translation failed.';
   const retrySingleCaption=status=>singleRetry.has(status);
-  function batch(cues,index,has,earlier=[]){
-    const rows=[],first=cues[index];let size=0;
-    const add=cue=>{
-      const text=cue.text;
-      if(!text||text.length>2000||cue.nativeOnly||size+text.length>6000||rows.length>=8)return false;
-      if(!has(text)&&!rows.includes(text)){rows.push(text);size+=text.length}
-      return true;
-    };
-    for(const cue of cues.slice(index,index+8)){
-      if(cue.start-first.start>35||!add(cue))break;
-      // Preserve current-caption priority, then fill missing visible sentence
-      // history before spending the existing bounded batch on future cues.
-      if(cue===first)for(const prior of earlier)add(prior);
+  // Keep the fill target fixed until the batch window is complete. A moving
+  // target continually creates tiny requests at the far edge. The row cap
+  // also keeps very dense tracks below half of the 256-entry playback cache.
+  const lookaheadSeconds=60,lowWaterSeconds=30,lookaheadRows=128;
+  function refillWindow(){
+    let context=null,seek=null,target=null,endIndex=null,lastClock=null;
+    function reset(){context=null;seek=null;target=null;endIndex=null;lastClock=null}
+    function pending(s,key,has,eligible){
+      const current=s.cue;if(!current)return [];
+      if(s.fragment)return eligible(current)&&!has(current)?[current]:[];
+      if(s.video?.seeking)return [];
+      const clock=Number.isFinite(s.video?.currentTime)?s.video.currentTime:current.start;
+      const changed=context!==key||seek!==s.seekGeneration||lastClock!==null&&clock<lastClock-1;
+      if(changed||target!==null&&clock>target){target=null;endIndex=null}
+      context=key;seek=s.seekGeneration;lastClock=clock;
+      const end=Math.min(s.cues.length,s.active+lookaheadRows);
+      let first=-1;for(let i=s.active;i<end;i++){
+        const cue=s.cues[i];if(i>s.active&&cue.start>clock+lookaheadSeconds)break;
+        if(eligible(cue)&&!has(cue)){first=i;break}
+      }
+      if(first<0){target=null;endIndex=null;return []}
+      const start=s.cues[first].start;
+      if(target===null){
+        if(first!==s.active&&(start>clock+lowWaterSeconds||first-s.active>=lookaheadRows/2))return [];
+        target=clock+lookaheadSeconds;endIndex=end;
+      }
+      const out=[];for(let i=s.active;i<Math.min(end,endIndex);i++){
+        const cue=s.cues[i];if(i>s.active&&cue.start>target)break;
+        if(eligible(cue)&&!has(cue))out.push(cue);
+      }
+      if(!out.length){target=null;endIndex=null}
+      return out;
+    }
+    return {pending,reset};
+  }
+  const onlineEligible=cue=>!!cue?.text?.trim()&&cue.text.length<=2000&&!cue.text.includes('\0')&&!cue.nativeOnly;
+  function batch(candidates,has){
+    const rows=[];let size=0;
+    for(const cue of candidates){
+      if(!onlineEligible(cue)||has(cue.text)||rows.includes(cue.text))continue;
+      if(size+cue.text.length>6000||rows.length>=8)break;
+      rows.push(cue.text);size+=cue.text.length;
     }
     return rows;
   }
@@ -157,5 +186,5 @@
     }
     return {run,cached,dispose,peek:(source,target,text)=>cache.get(JSON.stringify([source,target,text]))??null};
   }
-  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,aligned,localEngine,onlineErrorMessage,retrySingleCaption,showOriginBadge};
+  globalThis.SubtitleMineTranslation={languageOptions,code,settings,validOnline,batch,onlineEligible,refillWindow,aligned,localEngine,onlineErrorMessage,retrySingleCaption,showOriginBadge};
 })();
